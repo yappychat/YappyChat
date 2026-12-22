@@ -147,13 +147,23 @@ async function logout(skipRevoke) {
   if (skipRevoke !== true && tok && S.settings.revokeOnLogout !== false && S.clientId) { try { await cg.http({ url: 'https://id.twitch.tv/oauth2/revoke', method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `client_id=${encodeURIComponent(S.clientId)}&token=${encodeURIComponent(tok)}` }); } catch (e) {} }
   await cg.setToken(null); try { Perks.forgetMine(); } catch (e) {} S.me = null; S.scopes = []; closeLayer(); showLogin();
 }
+// Chat logs are kept for a year at most. Someone who kept them for always is moved to a year; if that would delete anything, they get two weeks' notice first.
+async function capLogs() {
+  if (+S.settings.logKeepDays || !cg.logsSize) return; const r = await cg.logsSize(); if (!r) return;
+  const d = new Date(Date.now() - 365 * 864e5), cut = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (!r.files || !r.oldest || r.oldest >= cut) return saveSettings({ logKeepDays: 365 });
+  const at = Date.now() + 14 * 864e5; saveSettings({ logKeepDays: 365, logCapAt: at });
+  const n = el('div', 'stack', `<h3>${ico('file', 18)} Chat logs are now kept for a year</h3><div class="sd">Logs older than a year will be deleted on ${esc(new Date(at).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' }))}. Copy any you want to keep before then.</div><div class="btnrow"><button class="btn" id="cl-open">Open the folder</button><button class="btn primary" id="cl-ok">Got it</button></div>`);
+  modal(n); $('#cl-open', n).onclick = () => cg.openLogs(); $('#cl-ok', n).onclick = closeModal;
+}
 async function start() {
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   const u = await helix('users'), me = u.json && u.json.data && u.json.data[0];
   if (me) $('#me').innerHTML = `<img src="${esc(me.profile_image_url)}" alt=""><span class="mename">${esc(me.display_name)}</span>`;
+  Opt.check(); // before any chat opens: history waits for it, a couple of seconds at most
   loadGlobals().catch((e) => dbg('globals ' + e)); loadBlocks(); connect(); connectES(); renderSide(); initYappy(); S.statTimer = setInterval(softStats, 15000); S.jpTimer = setInterval(flushJP, 60000); S.feedTimer = setInterval(() => { if (pruneFeeds() && S.settings.sidebar) { if (['firsts', 'joins', 'modact'].some(sideShows)) renderSide(); else renderBell(); } }, 5000); S.annTimer = setInterval(annTick, 30000);
   try { S.playerBase = (await cg.playerBase()) || {}; } catch (e) { S.playerBase = {}; dbg('playerBase ' + e); } // the timers above must never wait on this
-  Perks.load().then(() => Perks.refreshMine()).then(() => { applyHoliday(); }); Perks.ping(); S.perkTimer = setInterval(() => Perks.load().then(() => Perks.refreshMine()), 5 * 60000);
+  Perks.load().then(() => Perks.refreshMine()).then(() => { applyHoliday(); }); Perks.ping(); S.perkTimer = setInterval(() => (Perks.ping(), Perks.load()).then(() => Perks.refreshMine()), 5 * 60000);
   if (S.settings.hwAccelAuto) { saveSettings({ hwAccelAuto: 0 }); setTimeout(() => toast('Your graphics driver kept crashing, so YappyChat switched graphics acceleration off. You can change this in Settings > General.', { ms: 15000 }), 5000); }
   S.loadingTabs = true; // the saved split view must not be cut down to the few chats that have loaded so far
   for (const t of (S.settings.tabs || []).slice(0, MAX_CHANNELS)) await addChannel(t, false);
@@ -164,8 +174,8 @@ async function start() {
   // First run: straight to opening a chat (the tour is offered once one is open)
   if (!S.settings.tourDone) { if (S.settings.railText === undefined) saveSettings({ railText: true }); /* a new install shows the rail's names until you hide them */ resetLayout(true); if (S.chats.size) offerTour(); }
   // Twitch asks apps to keep chat only as long as it's useful, so a new install keeps chat logs for 90 days (Settings > Chat can say Always).
-  // Only when there are no logs yet: an existing install keeps whatever it had, and nothing anyone saved is ever deleted by this.
-  if (S.settings.logKeepDays === undefined && cg.logsSize) Promise.resolve().then(() => cg.logsSize()).then((r) => { if (r && !r.files && S.settings.logKeepDays === undefined) saveSettings({ logKeepDays: 90 }); }).catch(() => {});
+  // Only when there are no logs yet. An install that kept logs for always now keeps a year (see capLogs).
+  if (S.settings.logKeepDays === undefined && cg.logsSize) Promise.resolve().then(() => cg.logsSize()).then((r) => { if (r && !r.files && S.settings.logKeepDays === undefined) saveSettings({ logKeepDays: 90 }); }).then(capLogs).catch(() => {}); else capLogs();
   checkWhatsNew(); loadWhispers(); setTimeout(checkNotice, 4000); checkFlags(); setInterval(checkFlags, 15 * 60000);
   pollLive().then(() => { /* the who's-live list waits until the window is first on screen, so starting minimised doesn't hide it */ if (!document.hidden) return announceLive(); const go = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', go); announceLive(); }; document.addEventListener('visibilitychange', go); }); S.liveTimer = setInterval(pollLive, 60000); // after the tabs exist, so the first count includes them
 }

@@ -489,7 +489,7 @@ table.shift{font-size:12.5px}
 .toast.note .nt-r{display:flex;gap:8px;align-items:center}
 .toast.note .nt-i{flex:1;min-width:0}
 .toast.note button{padding:4px 8px}
-.ts .tdim{opacity:.5}
+.ts .tdim{opacity:.82}
 .tsbox{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 .tsbox input{width:140px;font-family:ui-monospace,Consolas,monospace}
 /* streamer mode: private lists and notes stay blurred until you point at them */
@@ -508,7 +508,7 @@ body.streamer .sens:hover,body.streamer .sens:focus-within,body.streamer .sens-i
 @keyframes tourGlow{0%,100%{box-shadow:0 0 0 9999px rgba(5,8,14,.76),0 0 0 3px var(--accent),0 0 22px 6px color-mix(in srgb,var(--accent) 80%,transparent),0 0 60px 18px color-mix(in srgb,var(--accent) 45%,transparent)}50%{box-shadow:0 0 0 9999px rgba(5,8,14,.76),0 0 0 4px #fff,0 0 36px 14px color-mix(in srgb,var(--accent) 95%,transparent),0 0 100px 34px color-mix(in srgb,var(--accent) 60%,transparent)}}
 @keyframes tourPing{0%{opacity:.9;transform:scale(1)}100%{opacity:0;transform:scale(1.18)}}
 @media (prefers-reduced-motion:reduce){.tour-hole,.tour-hole::after{animation:none}}
-.tour-card{position:fixed;width:380px;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;display:flex;flex-direction:column;gap:8px;transition:left .22s,top .22s}
+.tour-card{position:fixed;width:360px;max-width:calc(100vw - 20px);background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px 18px;display:flex;flex-direction:column;gap:8px;transition:left .22s,top .22s}
 .tour-t{font-weight:700;font-size:16px}
 .tour-b{color:var(--muted);line-height:1.5;font-size:13.5px}
 .tour-f{display:flex;align-items:center;gap:6px;margin-top:6px}
@@ -819,7 +819,7 @@ table.shift{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-
 .lk-y{color:var(--accent);display:flex;justify-content:center}
 body.locked #pip{opacity:0;pointer-events:none}
 /* I'm not a moderator: everything that is for moderating disappears */
-body.nomod .msg .mod,body.nomod .msg .tools .mi,body.nomod .notei,body.nomod .am,body.nomod #guardBtn,body.nomod #notesBtn,body.nomod .ptool,body.nomod .psep,body.nomod .msg .tag,body.nomod .pen{display:none!important}
+body.nomod .msg .mod,body.nomod .msg .tools .mi,body.nomod .am,body.nomod #guardBtn,body.nomod #notesBtn,body.nomod .msg .tag:not(.sp,.gtag,.pintag),body.nomod .pen{display:none!important}
 /* Settings squeezed beside the stream: nav shrinks to icons */
 .modal.settings.narrow .snav{width:56px;padding:10px 6px}
 .modal.settings.narrow .snav button span,.modal.settings.narrow .snav .support{display:none}
@@ -902,8 +902,8 @@ body.resizing-y{user-select:none;cursor:row-resize}
 .inph{position:absolute;left:13px;top:50%;transform:translateY(-50%);max-width:calc(100% - 100px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none;color:var(--muted);font-size:inherit}
 .inph b{color:var(--cc,var(--accent));font-weight:600}
 .inph .inmode{opacity:.85}
-#input:not(:placeholder-shown)+.inph{display:none}
-#input:disabled+.inph{opacity:.6}
+#input:not(:placeholder-shown)+.inph,.pcomp .pin:not(:placeholder-shown)+.inph{display:none} /* the main box and each chat's own box */
+#input:disabled+.inph,.pcomp .pin:disabled+.inph{opacity:.6}
 .yappy-svg.pink>path{fill:#ffc6dc}
 .yappy-svg.pink{filter:drop-shadow(0 0 14px rgba(255,105,160,.55))}
 /* ===== 0.12.2 ===== */
@@ -1078,10 +1078,7 @@ body.pane-in .chat .list{order:1}
 .td-bar{display:flex;align-items:center;gap:14px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel);font-size:12.5px;color:var(--muted);flex:none;flex-wrap:wrap}
 .td-bar b{color:var(--text);font-size:13.5px}
 .td-bar .grow{flex:1}
-.td-bar .live{background:#e0245e;color:#fff;border-radius:4px;padding:1px 6px;font-weight:700;font-size:11px}
 .td-chat{display:flex;flex-direction:column;flex:1;min-height:0;position:relative}
-.td-chat .phead{flex:none}
-.td-chat .pbtns button{background:none;border:0;color:var(--muted);width:26px;height:24px;display:grid;place-items:center}
 .td-list{flex:1;min-height:0;overflow:auto;padding:6px 0}
 .td-m{position:relative}
 .td-m:hover .tools{display:flex}
@@ -1090,21 +1087,8 @@ body.pane-in .chat .list{order:1}
 .td-m .tools button:hover{background:var(--hover)}
 .td-m .tools .sep{width:1px;height:16px;background:var(--line);margin:0 3px}
 .td-m.gone{opacity:.45;text-decoration:line-through}
-.td-badge{display:inline-block;width:15px;height:15px;border-radius:3px;vertical-align:-3px;margin-right:4px}
-.td-badge.mod{background:#00ad03}
-.td-badge.vip{background:#e005b9}
 
 
-.td-video{position:relative;flex:1;overflow:hidden;background:linear-gradient(135deg,#1b1f4b,#6a2c70 55%,#f08a5d);display:grid;place-items:center;color:#fff}
-.td-video b{font-size:15px;text-shadow:0 2px 8px rgba(0,0,0,.5)}
-.td-live{position:absolute;left:10px;top:10px;background:#e0245e;border-radius:4px;padding:1px 6px;font:700 11px/1.5 system-ui}
-.td-views{position:absolute;right:10px;top:10px;background:rgba(0,0,0,.55);border-radius:4px;padding:1px 6px;font:600 11px/1.5 system-ui}
-.td-video i{position:absolute;border-radius:50%;background:rgba(255,255,255,.14);animation:tdfloat 6s ease-in-out infinite}
-.td-s1{width:90px;height:90px;left:12%;top:40%}
-.td-s2{width:54px;height:54px;right:18%;top:58%;animation-delay:-2s!important}
-.td-s3{width:34px;height:34px;left:46%;top:18%;animation-delay:-4s!important}
-@keyframes tdfloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-18px)}}
-@media (prefers-reduced-motion:reduce){.td-video i{animation:none}}
 .td-m.show .tools{display:flex}
 /* ---- 0.15.0 ---- */
 :root[data-theme=soft]{--bg:#b3bacb;--panel:#c3c9d8;--panel2:#aab2c5;--line:#8f98ad;--text:#10141b;--muted:#363f50;--accent:#173c9f;--accent-t:rgba(23,60,159,.14);--danger:#8f1a2e;--danger-t:rgba(143,26,46,.13);--warn:#6a3d00;--warn-t:rgba(106,61,0,.15);--hover:rgba(0,0,0,.06);--lmin:0%;--lmax:30%;--shadow:0 10px 30px rgba(20,30,60,.22);--on-accent:#fff}
@@ -1335,9 +1319,9 @@ body.nocounts :is(#sideBtn,#liveBtn,.stab) .count,body.nocounts .tab .tcount,bod
 .msg.gone .mt .emote{opacity:.5}
 .msg.blockedu{opacity:.6}
 .msg.unsent .mt{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--danger)}
-body.hidedel .msg.gone .mt,.msg.gone-v .mt{display:none}
-body.hidedel .msg.gone .colon::after,.msg.gone-v .colon::after{content:" message deleted";font-style:italic;color:var(--muted)}
-body.hidedel .msg.gone .xn,.msg.gone-v .xn{display:none}
+body.hidedel .msg.gone .mt{display:none}
+body.hidedel .msg.gone .colon::after{content:" message deleted";font-style:italic;color:var(--muted)}
+body.hidedel .msg.gone .xn{display:none}
 .rcount{color:inherit;font-weight:700}
 .hotconv .rcount{color:inherit}
 .notice .nlk{cursor:pointer;color:var(--text)}
@@ -1407,7 +1391,7 @@ input,select,textarea{border-radius:var(--r)}
 .shead{padding:10px 12px 2px 14px}
 
 /* ===== Settings: 8 groups with jump tabs along the top. Delete this block to go back. ===== */
-.spane .ssub{margin:26px 0 4px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;letter-spacing:.01em;color:var(--accent)}
+.spane .ssub{margin:26px 0 4px;padding-top:14px;border-top:1px solid var(--line);font-size:13px;letter-spacing:.01em;color:color-mix(in srgb,var(--accent) 65%,var(--text))}
 .spane>h3+.ssub{margin-top:6px;padding-top:0;border-top:0}
 .spane>.sjump+.ssub{margin-top:6px;padding-top:0;border-top:0}
 .spane>.ssub,.spane>.sl{scroll-margin-top:60px}
@@ -1429,10 +1413,6 @@ input,select,textarea{border-radius:var(--r)}
 .sitem.act .undo{position:static;align-self:flex-end;margin-top:-2px}
 
 /* Tour: the folded-repeats card */
-.tour-fold{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:var(--r);background:var(--bg);border:1px solid var(--line);font-size:13px;line-height:1.35}
-.tour-fold b{margin-right:4px}
-.tour-fold .tf-hit{background:var(--accent-t);margin:0 -8px;padding:4px 8px;border-radius:var(--r-s)}
-.tour-fold .tf-n{display:inline-block;margin-left:6px;padding:0 7px;border-radius:999px;background:var(--accent);color:var(--on-accent,#fff);font-size:11.5px;font-weight:700;line-height:18px}
 
 /* ===== Colour themes: Ocean blue, Cotton candy, Millennial (dark, light and Soft) ===== */
 :root[data-palette=ocean][data-theme=dark]{--bg:#07111f;--panel:#0c1a2e;--panel2:#11233d;--line:#1d3557;--accent:#4cc3ff;--accent-t:rgba(76,195,255,.16);--on-accent:#021220;--hline:linear-gradient(90deg,#0b3d91,#4cc3ff,#9be3ff,#0b3d91)}
@@ -1629,10 +1609,10 @@ body.nochan footer.composer{display:none}
 .login .linkbtn:hover{color:var(--text)}.login .linkbtn:disabled{opacity:.5;cursor:default}
 /* Long chats: lines scrolled out of view are skipped when the window lays out and paints (each keeps its last measured height),
    so a busy chat costs about the same with 600 lines kept as with 60 */
-/* Lines far up the scrollback aren't drawn until you scroll to them. The newest 40 always are, so a new message that wraps onto two lines
+/* Lines far up the scrollback aren't drawn until you scroll to them. The newest 100 always are (more than the tallest screen shows), so a new message that wraps onto two lines
    has its real height when chat scrolls to the bottom (a guessed one-line height cut those off). */
 .list>.msg,.list>.notice{content-visibility:auto;contain-intrinsic-size:auto 26px}
-.list>.msg:nth-last-child(-n+40),.list>.notice:nth-last-child(-n+40),.list.cvall>.msg,.list.cvall>.notice{content-visibility:visible}
+.list>.msg:nth-last-child(-n+100),.list>.notice:nth-last-child(-n+100),.list.cvall>.msg,.list.cvall>.notice{content-visibility:visible}
 /* A line being pointed at or acted on is always drawn in full: lines skipped for speed are clipped to their own box, which cut off the hover toolbar */
 /* scrolled up: every line is drawn at its real size, and the browser keeps what you are reading in place when anything above it changes size */
 .list.up{overflow-anchor:auto}.list.up>.msg,.list.up>.notice{content-visibility:visible}
@@ -1959,4 +1939,20 @@ body:not(.modright) .msg .tools{right:12px!important}
 @keyframes ckDraw{to{stroke-dashoffset:0}}
 @media (prefers-reduced-motion:reduce){.msg.justgone,.msg.justgone .mt::after,.tools button.okpop .ck{animation:none}.tools button.okpop .ck{stroke-dashoffset:0}}
 
-.uc-share{margin:6px 0 0}.uc-ntag{font-size:11px;line-height:1;padding:3px 7px;border-radius:999px;background:var(--accent-t);color:var(--text);white-space:nowrap}.uc-note.shared .tx{font-size:12.5px}
+
+
+/* Resting on a channel: what it's streaming */
+.tip.chc{display:flex;flex-direction:column;gap:3px;padding:9px 12px;max-width:320px;white-space:normal;font-size:13px;line-height:1.4}
+.tip.chc .cc-h{display:flex;align-items:center;gap:8px}.tip.chc .cc-g{font-weight:600}.tip.chc .cc-m{color:#a9b1c2;font-size:12px}
+.tip.chc .cc-t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+.tip.emc .emc-a b{font-size:inherit;color:#eef1f6}
+.smeta .soff{flex:none}.smeta .sgame{flex:none}
+#dot-rows.dim{opacity:.5}
+/* a chat you don't moderate: nothing to pin with */
+.chat.notmodhere .tools [data-a=pin]{display:none}
+.srow2 .hstats:last-child{border-right:0}
+.livemenu .lvh{margin:6px 2px 0}.livemenu .lvnow{display:flex;flex-direction:column;gap:inherit;max-height:min(46vh,420px);overflow-y:auto}
+.livemenu .lvrow>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.tour-hole{pointer-events:none}.tour-card{pointer-events:auto;outline:0}#tour{pointer-events:none}
+.tour-f .btn,.tour-n{white-space:nowrap}.hlsug-l .chk{justify-content:flex-start;gap:10px}.hlsug-l .chk span{text-align:left}

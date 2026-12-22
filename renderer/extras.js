@@ -9,11 +9,11 @@ const slow = (key, fn, ms = 4000) => { slow.t = slow.t || {}; clearTimeout(slow.
 
 /* ===== 1. Per-user timeline (bans, timeouts, deletes, warnings, AutoMod holds, unban requests across all your channels) ===== */
 // Kept as long as chat logs are (Settings > Chat > Keep chat logs for), so moderation records don't outlive the chat they came from
-const tlMap = () => { if (S.tl) return S.tl; const keep = +S.settings.logKeepDays || 0, cut = keep ? Date.now() - keep * 864e5 : 0;
+const tlMap = () => { if (S.tl) return S.tl; const keep = +S.settings.logKeepDays || 365, cut = +S.settings.logCapAt > Date.now() ? 0 : Date.now() - keep * 864e5;
   S.tl = new Map(Object.entries(S.settings.tl || {}).map(([k, a]) => [k, (a || []).filter((e) => !cut || e.ts >= cut)]).filter(([, a]) => a.length)); return S.tl; };
 function userEvent(login, chan, kind, text, by, msg) {
   login = String(login || '').toLowerCase(); if (!login) return null;
-  const m = tlMap(), a = m.get(login) || [], e = { ts: Date.now(), c: chan, kind, text: String(text || '').slice(0, 200), by: by || '' }; if (msg) e.msg = String(msg).slice(0, 300);
+  const m = tlMap(), a = m.get(login) || [], e = { ts: Date.now(), c: chan, kind, text: String(text || '').slice(0, 200), by: by || '' }; if (msg && !Opt.chan({ login: chan }) && !Opt.person('', login)) e.msg = String(msg).slice(0, 300);
   a.unshift(e); if (a.length > 100) a.length = 100;
   m.delete(login); m.set(login, a); while (m.size > 600) m.delete(m.keys().next().value);
   tlSave(); return e;
@@ -23,21 +23,6 @@ const tlSave = () => slow('tl', () => saveSettings({ tl: Object.fromEntries(tlMa
 function noteList(login) { const n = (S.settings.notes || {})[login]; if (!n) return []; if (Array.isArray(n.list)) return n.list; return n.text ? [{ text: n.text, ts: n.ts || Date.now() }] : []; }
 function saveNotes(login, list) { const notes = { ...(S.settings.notes || {}) }; if (list.length) notes[login] = { text: list.map((x) => x.text).join('\n'), ts: list[list.length - 1].ts, list }; else delete notes[login]; saveSettings({ notes }); }
 const addNote = (login, text) => saveNotes(login, [...noteList(login), { text: String(text).slice(0, 1000), ts: Date.now() }]);
-/* Shared mod notes: a note shared with the mod team is kept on YappyChat's server (the privacy page says how) and only moderators of that channel can read it.
-   A channel's shared notes are fetched when a chat is open, and again when a user card is opened if they are more than 20 seconds old. */
-const tnTeam = (c) => !!(c && S.token && c.id && !S.settings.notMod && (isOwner(c) || (isMod(c) && modKnown(c))));
-const tnNotes = (c, uid) => (c && c.tn && c.tn.notes && uid && c.tn.notes[uid]) || [];
-const tnCall = (method, path, body) => cg.http({ url: ((window.Perks && Perks.API_URL) || 'https://yappy.chat') + path, method, headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).catch(() => null);
-async function tnLoad(c, maxAge = 120000) {
-  if (!tnTeam(c)) return false; const t = c.tn || (c.tn = { notes: {}, at: 0, state: '' });
-  if (t.busy || Date.now() - t.at < maxAge) return false; t.busy = true;
-  try {
-    const r = await tnCall('GET', '/api/team-notes?channel=' + c.id); t.at = Date.now();
-    if (r && r.status === 200 && r.json) { t.notes = r.json.notes || {}; t.state = 'ok'; return true; }
-    t.state = r && r.status === 403 ? (r.json && r.json.error === 'scope' ? 'scope' : 'no') : 'down';
-  } finally { t.busy = false; }
-  return false;
-}
 const userEvents = (login) => tlMap().get(String(login).toLowerCase()) || [];
 
 /* ===== 2. Mod shift log: weekly totals per moderator ===== */
@@ -64,8 +49,10 @@ function actMsg(chan, kind, target, extra) {
 function recordMod(chan, kind, text, by, target, extra) {
   // One action can arrive twice: from your own click or the chat itself, and from Twitch's moderation feed (which knows who did it). Keep one line, with the name.
   const now = Date.now(), tl = String(target || '').toLowerCase(), fam = (k) => (k === 'untimeout' ? 'unban' : k), dup = S.modlog.find((x) => x.c === chan && fam(x.kind) === fam(kind) && String(x.target || '').toLowerCase() === tl && (now - x.ts < 15000 || (by && !x.by && now - x.ts < 120000)) && (kind !== 'mode' || x.text === text)); // Twitch's feed can lag: a named event up to 2 minutes later still names the earlier line
-  const am = actMsg(chan, kind, target, extra);
+  const am = Opt.chan({ login: chan }) || Opt.person('', tl) ? {} : actMsg(chan, kind, target, extra); // the action is kept, the message behind it isn't
   if (dup) { if (by && !dup.by) { dup.by = by; dup.text = text; countShift(by, kind, chan); dashMod(chan, kind, by); } if (kind === 'untimeout' && dup.kind === 'unban') { dup.kind = 'untimeout'; dup.text = text; } if (dup.ue) { dup.ue.by = dup.by; dup.ue.text = dup.text; dup.ue.kind = dup.kind; if (am.msg && !dup.ue.msg) dup.ue.msg = am.msg; tlSave(); } if (am.msg && (!dup.msg || am.src === 'deleted' || am.src === 'automod')) { dup.msg = am.msg; dup.src = am.src; } if (sideShows('modact')) renderSideSoon(); return; }
+  { const vc = S.chats.get(chan); if (vc && !modHere(vc)) { // a chat you only watch: chat itself shows it, and the user card keeps it, but it isn't your Mod activity
+    if (kind === 'timeout' && target) (vc.toAt = vc.toAt || new Map()).set(tl, now); if (target) userEvent(target, chan, kind, text, by, am.msg); return; } }
   const entry = { ts: now, c: chan, kind, text, by: by || '', target: target || '', msg: am.msg || '', src: am.src || '' }; S.modlog.unshift(entry); if (S.modlog.length > 2000) S.modlog.length = 2000; // the whole session, for the history view
   { const sc = S.chats.get(chan), k2 = { ban: 'bans', timeout: 'timeouts', delete: 'deletes', warn: 'warns' }[kind]; if (sc && sc.stat && k2) { sc.stat.team = sc.stat.team || {}; sc.stat.team[k2] = (sc.stat.team[k2] || 0) + 1; if (typeof softStats === 'function') softStats(); } } // the channel bar counts every moderator's actions
   if (kind !== 'mode') bump('modact');
@@ -164,6 +151,7 @@ function paletteItems() {
   S.chats.forEach((x) => add('Go to ' + x.name, 'Channel', () => setActive(x.login)));
   macros().filter((m) => m.n && m.t).forEach((m) => add('Macro: ' + m.n, m.s ? 'Sends the message' : 'Fills the message box', () => runMacro(m)));
   if (c) {
+    if (modHere(c)) { // nothing here works in a chat you only watch
     add(`${c.shield ? 'Turn off' : 'Turn on'} Shield Mode in ${c.name}`, 'Moderation', () => setShield(c, !c.shield));
     add(c.modes['emote-only'] === '1' ? 'Turn off emote-only' : 'Turn on emote-only', 'Moderation', () => setMode(c, { emote_mode: c.modes['emote-only'] !== '1' }));
     add(c.modes['subs-only'] === '1' ? 'Turn off subscribers-only' : 'Turn on subscribers-only', 'Moderation', () => setMode(c, { subscriber_mode: c.modes['subs-only'] !== '1' }));
@@ -171,13 +159,15 @@ function paletteItems() {
     add('Followers-only: off', 'Moderation', () => setMode(c, { follower_mode: false }));
     add('Slow mode: off', 'Moderation', () => setMode(c, { slow_mode: false }));
     add('Slow mode: 30 seconds', 'Moderation', () => setMode(c, { slow_mode: true, slow_mode_wait_time: 30 }));
+    }
     add('Open notes and rules', c.name, () => openNotes(c, $('#statsbar')));
     add('Search this chat', 'Ctrl+F', () => toggleSearch(c));
   }
   add('Search all channels', 'Ctrl+Shift+F', openGlobalSearch);
   if (S.me && S.chats.has(S.me.login)) add('Open the streamer dashboard', 'Streamer', openDash);
   if (hasLock()) add('Lock YappyChat', 'Security', lockNow);
-  if (c && !S.settings.notMod) { if (isOwner(c) || isMod(c)) { add('Run a poll', c.name, () => pollWin(c)); add('Run a prediction', c.name, () => predWin(c)); } add('Who is in chat', c.name, () => usersWin(c)); if (isOwner(c)) add('Banned users', c.name, () => moreTool(c, 'banned')); add('Chat filters (AutoMod, blocked terms)', c.name, () => moreTool(c, 'filters')); add('Make a clip', c.name, () => moreTool(c, 'clip')); if (isOwner(c)) add('Add a stream marker', c.name, () => moreTool(c, 'marker')); }
+  if (c && !modHere(c)) { add('Who is in chat', c.name, () => usersWin(c)); if (S.live.has(c.login)) add('Make a clip', c.name, () => moreTool(c, 'clip')); }
+  if (modHere(c)) { if (isOwner(c) || isMod(c)) { add('Run a poll', c.name, () => pollWin(c)); add('Run a prediction', c.name, () => predWin(c)); } add('Who is in chat', c.name, () => usersWin(c)); if (isOwner(c)) add('Banned users', c.name, () => moreTool(c, 'banned')); add('Chat filters (AutoMod, blocked terms)', c.name, () => moreTool(c, 'filters')); add('Make a clip', c.name, () => moreTool(c, 'clip')); if (isOwner(c)) add('Add a stream marker', c.name, () => moreTool(c, 'marker')); }
   add(S.settings.sidebar ? 'Hide the activity sidebar' : 'Show the activity sidebar', 'View', () => { saveSettings({ sidebar: !S.settings.sidebar }); renderSide(); });
   sideTabs().forEach(([k, l]) => add('Activity: ' + l, 'View', () => { openSide(k); }));
   add(S.settings.split ? 'Turn off split view' : 'Turn on split view', 'View', () => $('#splitBtn').click());
@@ -306,7 +296,7 @@ function bindBans(n) {
 /* ===== 9. Search every open channel at once (Ctrl+Shift+F), optionally the saved logs too ===== */
 function openGlobalSearch() {
   if (!S.chats.size) return addChannelPrompt();
-  const n = el('div', 'stack switcher wide', `<input id="gs-q" placeholder="Search messages in all your channels…" spellcheck="false" autocomplete="off"><label class="row chk"><span>Also search saved logs (older days)</span>${sw('gs-logs', false)}</label><div class="swlist tall" id="gs-l"></div>`); modal(n);
+  const n = el('div', 'stack switcher wide', `<input id="gs-q" placeholder="Search messages in all your channels…" spellcheck="false" autocomplete="off"><label class="row chk"><span>Also search saved logs (older days)</span>${sw('gs-logs', false).replace('<input ', '<input aria-label="Also search saved logs" ')}</label><div class="swlist tall" id="gs-l"></div>`); modal(n);
   const q = $('#gs-q', n), l = $('#gs-l', n); let res = [], t = 0;
   const hl = (s, w) => { const i = s.toLowerCase().indexOf(w); return i < 0 ? esc(s) : esc(s.slice(0, i)) + '<mark>' + esc(s.slice(i, i + w.length)) + '</mark>' + esc(s.slice(i + w.length)); };
   const draw = (w) => { l.innerHTML = res.length ? res.map((r, i) => `<div class="swi gs" data-i="${i}"><span class="gc">${esc(r.c)}</span><span class="gt">${esc(r.when)}</span><span class="gm"><b>${esc(r.who)}</b>${r.who ? ': ' : ''}${hl(r.text, w)}</span></div>`).join('') : `<div class="none">${w.length < 2 ? 'Type at least two letters.' : 'No matches'}</div>`; };
@@ -378,7 +368,7 @@ const volIco = (v) => (v > 0 ? (v < 0.5 ? 'vol1' : 'vol') : 'mute'); /* fewer wa
 function syncVol() { const b = $('#volBtn'); if (!b) return; const v = +S.settings.volume; b.innerHTML = ico(volIco(v), 18); b.classList.toggle('on', !(v > 0)); }
 function openVolume(anchor) {
   const v = Math.round((+S.settings.volume || 0) * 100);
-  const n = el('div', 'stack volpop', `<h3>${ico(volIco(v / 100), 16)} Volume</h3><div class="row"><button class="ibtn" id="vp-m" data-tip="Mute or unmute"></button><input type="range" id="vp-r" min="0" max="100" value="${v}"><b id="vp-n">${v}%</b></div><div class="sd">Alerts, mentions and Yappy. The stream has its own volume control in the player. Choose which sounds play in Settings &gt; Sounds.</div>`);
+  const n = el('div', 'stack volpop', `<h3>${ico(volIco(v / 100), 16)} Volume</h3><div class="row"><button class="ibtn" id="vp-m" data-tip="Mute or unmute"></button><input type="range" id="vp-r" min="0" max="100" value="${v}"><b id="vp-n">${v}%</b></div><div class="sd">Alerts, mentions and Yappy. The stream has its own volume control in the player. Choose which sounds play in Settings &gt; Notifications &gt; Sounds.</div>`);
   if (popover(n, anchor, { toggle: true }) === false) return; let last = v || 60; const r = $('#vp-r', n), m = $('#vp-m', n);
   const draw = () => { $('#vp-n', n).textContent = r.value + '%'; m.innerHTML = ico(volIco(+r.value / 100), 16); const h = $('h3 .ic', n); if (h) h.outerHTML = ico(volIco(+r.value / 100), 16); };
   const set = (x) => { r.value = x; draw(); saveSettings({ volume: x / 100 }); syncVol(); }; draw();
@@ -386,21 +376,23 @@ function openVolume(anchor) {
   m.onclick = () => { if (+r.value > 0) { last = +r.value; set(0); } else { set(last || 60); playSound('ping', 'highlight'); } };
 }
 
-/* ===== First-run tour: a short walk through the main parts of the window ===== */
-// The tour covers the essentials in 7 steps; the last one lists where to find everything else
-const TOUR_MORE = [['Split view', 'grid button at the top'], ['Window layouts', 'button beside the rail button'], ['Command panel', 'Ctrl+Shift+P'], ['Streamer dashboard', 'pulse button (your channel)'], ['Timeout lengths and reasons', 'Settings > Moderation'], ['Highlights and sounds', 'Settings > Notifications'], ['Channel notes and rules', 'book button by Shield'], ['Text size', 'Ctrl + and Ctrl -']];
-const TOUR = [
-  { pv: 'welcome', t: 'Welcome to YappyChat', b: 'A few quick stops. Replay this any time from Settings > About.' },
-  { pv: 'tabs', sel: '.tabbar', sel2: '#addTab', t: 'Your channels', b: 'Press + (or Ctrl+K) and type a channel name to add it. Right-click a tab for its colour, sound, text size and mod buttons.', bv: 'Press + (or Ctrl+K) and type a channel name to add it. Right-click a tab for its colour, sound and text size.' },
-  { mod: 1, pv: 'chat', dk: 'chat', dsel: '.td-list', sel: '#chats', t: 'Moderate from chat', b: 'Delete, timeout, ban and warn sit beside each message (or press D, T, B, W). Shift+click several messages to act on them together. Click a name for their card.' },
-  { sel: '#chats', t: 'Repeated messages fold up', b: 'When someone sends the same message again within 20 seconds, the first line gets ×2, ×3… instead of filling chat. Click the count to see who sent it and act on all of them. Rather see every line? Switch off "Fold copy-paste spam" in Settings > Moderation.', bv: 'When someone sends the same message again within 20 seconds, the first line gets ×2, ×3… instead of filling chat. Rather see every line? Switch off "Fold copy-paste spam" in Settings > Chat.',
-    demo: '<div class="tour-fold" aria-hidden="true"><div><b style="color:#69ccff">Kito</b> gg everyone</div><div class="tf-hit"><b style="color:#ff6b9a">BigFollowz</b> Get 1000 followers today at bigfollowz dot com <span class="tf-n">×12</span></div><div><b style="color:#7ee081">Taryn</b> mods pls</div><div><b style="color:#ffcf5a">Raider_One</b> raid hype!! <span class="tf-n">×2</span></div></div>' },
-  { pv: 'activity', sel: '#sideWrap', side: true, t: 'The activity rail', b: 'Mentions, AutoMod, Mod activity, unban requests and more. Press + at the bottom to add tools, and drag section headers to reorder them.', bv: 'Mentions of your name, whispers, who is live and more. Press + at the bottom to add sections, and drag their headers to reorder them.' },
-  { pv: 'yappy', sel: '.y-wrap', t: 'Yappy', b: 'Yappy spots spam, raids and repeat offenders and suggests what to do. His notices wait in the Yappy section of the rail.', bv: 'Yappy tells you about raids, whispers and who is live, and has a tip whenever you click him. His notices wait in the Yappy section of the rail.' },
-  { pv: 'stream', dk: 'stream', dsel: '.tourpip', sel: '#pipBtn', t: 'Stream window', b: 'Watch the stream in the app. Drag it to a screen edge to snap it, or add up to four streams.' },
-  { pv: 'settings', sel: '#settingsBtn', t: 'Settings', b: 'Everything is in a few groups down the side, with a search box at the top.' },
-  { t: 'Explore more', b: 'When you are ready, these are worth a look:', list: TOUR_MORE }
-];
+/* ===== First-run guide: what you need in the first minute, and nothing else =====
+   Each role gets its own few steps, pointing at the real buttons. Moderators and streamers try the mod buttons on a practice chat (nothing is sent to Twitch). */
+const TOUR_STEPS = {
+  tabs: { sel: '.tabbar', sel2: '#addTab', t: 'Your channels', b: 'Press + to add a channel. Rest on a tab to see what they are streaming, or right-click it for its colour and sound.' },
+  practice: { practice: true, sel: '.tourdemo', t: 'Try the mod buttons', b: 'This is a practice chat. Rest on a message, then delete it or time the person out.', done: 'That works the same in a real chat, and bans and timeouts can be undone. Click a name to see their history.' },
+  shield: { sel: '#guardBtn', t: 'When chat gets rough', b: 'Slow mode, followers-only, Shield Mode and clear chat are all behind this button.' },
+  rail: { sel: '#sideWrap', side: true, t: 'What needs you', b: 'Mentions, AutoMod holds and unban requests from every channel land here. A red number means something new.' },
+  railView: { sel: '#sideWrap', side: true, t: 'What you missed', b: 'Mentions of your name and whispers land here. A red number means something new.' },
+  stream: { sel: '#pip', alt: '#pipBtn', t: 'Watch while you chat', b: 'This button opens the stream. Drag its window anywhere, or watch up to four at once.', bOpen: 'Drag this window anywhere, or watch up to four streams at once.' },
+  live: { sel: '#liveBtn', t: 'Who is live', b: 'Every channel you follow that is live now. Click one to open its chat.' },
+  dash: { sel: '#dashBtn', t: 'Your stream at a glance', b: 'Viewers, chat activity and what your mods did, all in one place. A recap is ready to copy when you finish.' }
+};
+const TOUR_ROLES = {
+  mod: { steps: ['tabs', 'practice', 'shield', 'rail'], more: [['See two chats at once', 'Split view button'], ['Do anything by typing', 'Ctrl+Shift+P'], ['Reach the streamer', '/alert and a message'], ['Ask what a button does', 'Rest on it']] },
+  streamer: { steps: ['tabs', 'practice', 'dash', 'rail'], more: [['Change your title or game', 'Pencil beside the title'], ['Polls, raids and ads', 'Buttons above chat'], ['Alerts from your mods', 'They type /alert'], ['Hide the app on stream', 'Settings > Account > Security']] },
+  viewer: { steps: ['tabs', 'stream', 'live', 'railView'], more: [['Finish an emote or name', 'Tab'], ['Bring back what you typed', 'Up arrow'], ['See two chats at once', 'Split view button'], ['Change the text size', 'Ctrl + and Ctrl -']] }
+};
 // Saved window layouts: split view, stream window and activity panel, applied to the channels that are open
 function saveLayout(name) {
   name = name.slice(0, 30); const s = S.settings, L = { ...(s.layouts || {}) };
@@ -437,66 +429,60 @@ function resetLayout(quiet) {
   if (!quiet) toast('Window layout reset', { ms: 2200 });
 }
 
-// The tour's practice window: when no chat or stream is open there is nothing to point at, so the tour builds a pretend chat and a pretend stream window
-// (nothing is sent anywhere, and both are removed when the tour ends)
+// The practice chat covers the real one while its step is showing. Nothing in it is sent anywhere.
 const DEMO_MSGS = [
-  ['BuzzBee', '#ff6bd6', 'mod', 'welcome in everyone, chat rules are in the panel'], ['NovaKitten', '#4da3ff', '', 'that was an insane play'], ['pixel_pete', '#2fbf71', 'vip', 'GG, clutch as always'],
-  ['Tofu_Toast', '#ffb340', '', 'first time here, hi!', 1], ['Moonlit', '#b08cff', '', '@yappydemo can you play the new map next?', 0, 1], ['grumbleduck', '#ff6b6b', '', 'free followers at totally-real-link dot example'], ['SleepyOtter', '#4dd0e1', '', 'so cosy tonight'],
-  ['BuzzBee', '#ff6bd6', 'mod', 'no links please, thank you'], ['LemonLime', '#c5e84d', '', 'the music slaps'], ['Tofu_Toast', '#ffb340', '', 'this chat is so friendly'], ['pixel_pete', '#2fbf71', 'vip', 'that boss never stood a chance'], ['NovaKitten', '#4da3ff', '', 'clip it!']
+  ['NovaKitten', '#4da3ff', 'that was an insane play'], ['pixel_pete', '#2fbf71', 'GG, clutch as always'], ['grumbleduck', '#ff6b6b', 'free followers at totally-real-link dot example'],
+  ['SleepyOtter', '#4dd0e1', 'so cosy tonight'], ['LemonLime', '#c5e84d', 'the music slaps'], ['Tofu_Toast', '#ffb340', 'first time here, hi!']
 ];
-function buildTourDemo() {
-  const out = { chat: false, stream: false, stop() {} }, timers = [], nodes = [], t = (fn, ms) => timers.push(setInterval(fn, ms));
-  const chatHere = S.chats.size && $('#chats .chat:not(.hidden)'), pipHere = !$('#pip').classList.contains('hidden');
-  if (!chatHere) {
-    out.chat = true; const box = $('#chats'), d = el('div', 'tourdemo', `<div class="td-bar"><b>yappydemo</b><span class="live">LIVE</span><span>1,204 viewers</span><span>2:14:09</span><span>312 messages</span><span>4 bans</span><span class="grow"></span><button class="btn sm td-notes" tabindex="-1">${ico('note', 13)} Notes</button></div>` +
-      `<div class="chat td-chat"><div class="phead td-head"><span class="pgrab">${ico('grab', 14)}</span><span class="pn">yappydemo</span><span class="pbtns">${['pin', 'bolt', 'list', 'shield', 'clock'].map((i) => `<button tabindex="-1">${ico(i, 14)}</button>`).join('')}</span></div><div class="list td-list"></div></div>`);
-    box.append(d); nodes.push(d); const list = $('.td-list', d); let n = 0;
-    const add = () => { const k = n++, [nm, col, bd, tx, first, hit] = DEMO_MSGS[k % DEMO_MSGS.length], ts = fmtTs(Date.now(), S.settings.tsFormat), m = el('div', 'msg' + (hit ? ' hl' : '') + (first ? ' first' : '') + ' td-m' + (k === 5 ? ' show' : ''));
-      m.innerHTML = `<div class="line">${first ? '<span class="tag">First message</span>' : ''}<span class="ts">${ts}</span> ${bd ? `<span class="td-badge ${bd}"></span>` : ''}<span class="nm"><span class="name" style="color:${col}">${nm}</span></span><span class="colon">:</span> <span class="mt">${esc(tx)}</span></div><div class="tools">${modBtns()}<i class="sep"></i><button data-a="reply" data-tip="Reply">${ico('reply', 15)}</button></div>`;
-      list.append(m); while (list.children.length > 30) list.firstChild.remove(); list.scrollTop = list.scrollHeight; };
-    for (let i = 0; i < 7; i++) add(); t(add, 2200);
-    list.onclick = (e) => { const b = e.target.closest('button[data-a]'), m = b && b.closest('.td-m'); if (!m) return; const a = b.dataset.a; if (a === 'reply') return toast('In a real chat this starts a reply', { ms: 1800 }); m.classList.add('gone'); toast({ del: 'Deleted (practice only)', to: 'Timed out (practice only)', ban: 'Banned (practice only)', warn: 'Warned (practice only)' }[a] || 'Practice only', { ms: 1800 }); };
-  }
-  if (!pipHere) {
-    out.stream = true; const p = el('div', 'pip tourpip', `<div class="pip-head"><span class="pn" style="font-size:12.5px;font-weight:600;padding:0 4px">yappydemo</span><span class="grow"></span><button tabindex="-1">${ico('vol', 15)}</button><button tabindex="-1">${ico('x', 15)}</button></div><div class="pip-view"><div class="td-video"><span class="td-live">LIVE</span><span class="td-views">1.2K</span><i class="td-s1"></i><i class="td-s2"></i><i class="td-s3"></i><b>Demo stream</b></div></div><div class="pip-foot"><span class="pip-grip"></span></div>`);
-    p.style.cssText = 'right:28px;bottom:96px;width:400px;height:262px'; document.body.append(p); nodes.push(p);
-  }
-  out.stop = () => { timers.forEach(clearInterval); nodes.forEach((x) => x.remove()); };
-  return out;
+function buildPractice(onAct) {
+  const d = el('div', 'tourdemo', `<div class="td-bar"><b>Practice chat</b><span>Nothing here is sent to Twitch</span></div><div class="chat td-chat"><div class="list td-list"></div></div>`), list = $('.td-list', d), ts = fmtTs(Date.now(), S.settings.tsFormat);
+  DEMO_MSGS.forEach(([nm, col, tx], k) => { const m = el('div', 'msg td-m' + (k === 2 ? ' show' : '')); m.innerHTML = `<div class="line"><span class="ts">${ts}</span> <span class="nm"><span class="name" style="color:${col}">${nm}</span></span><span class="colon">:</span> <span class="mt">${esc(tx)}</span></div><div class="tools">${modBtns()}</div>`; list.append(m); });
+  const SAID = { del: 'Deleted', to: 'Timed out', ban: 'Banned', warn: 'Warned' };
+  list.onclick = (e) => { const b = e.target.closest('button[data-a]'), m = b && b.closest('.td-m'); if (!m || m.dataset.done) return; const a = b.dataset.a; m.dataset.done = 1; if (a !== 'warn') m.classList.add('gone'); m.classList.remove('show'); $('.line', m).insertAdjacentHTML('beforeend', ` <span class="tag">${SAID[a] || 'Done'}</span>`); $('.tools', m).remove(); onAct(); };
+  $('#chats').append(d); return d;
 }
 function startTour() {
-  if ($('#tour')) return; closeLayer();
-  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden'; };
-  const viewer = !!S.settings.notMod, demo = buildTourDemo(), steps = TOUR.filter((x) => !(viewer && x.mod)).map((x) => ({ ...x, b: viewer && x.bv ? x.bv : x.b })).map((x) => (x.dk && demo[x.dk] ? { ...x, sel: x.dsel, sel2: '', pv: '' } : x)).filter((x) => !x.sel || x.side || vis($(x.sel)));
-  if (steps[0] && steps[0].pv === 'welcome') steps[0] = { ...steps[0], b: `${steps.length} quick stops. Replay this any time from Settings > About.` }; let i = 0, sideWas = !!S.settings.sidebar, sideByTour = false;
+  if ($('#tour')) return; closeLayer(); if (typeof closePop === 'function') closePop();
+  const vis = (e) => { if (!e || e.classList.contains('hidden')) return false; const r = e.getBoundingClientRect(); return r.width > 4 && r.height > 4 && getComputedStyle(e).visibility !== 'hidden'; };
+  const role = TOUR_ROLES[S.settings.useAs] ? S.settings.useAs : S.settings.notMod ? 'viewer' : 'mod', R = TOUR_ROLES[role], back = document.activeElement;
+  const steps = R.steps.map((k) => ({ ...TOUR_STEPS[k] })).map((x) => (x.alt ? (vis($(x.sel)) ? { ...x, b: x.bOpen } : { ...x, sel: x.alt }) : x)).filter((x) => x.practice || x.side || vis($(x.sel))).concat({ t: 'You are ready', b: 'Good to know for later:', list: R.more, last: true });
+  let i = 0, sideWas = !!S.settings.sidebar, sideByTour = false, demo = null, acted = false;
   // The activity step opens the panel so it can be shown, and puts it back how it was afterwards
   const tourSide = (want) => { if (want && !S.settings.sidebar) { saveSettings({ sidebar: true }); renderSide(); sideByTour = true; } else if (!want && sideByTour) { saveSettings({ sidebar: sideWas }); renderSide(); sideByTour = false; } };
-  const root = el('div', '', `<div class="tour-hole"></div><div class="tour-card"><div class="tour-pv"></div><div class="tour-t"></div><div class="tour-b"></div><div class="tour-f"><span class="tour-n"></span><span class="grow"></span><button class="btn sm ghost" data-t="skip">Skip tour</button><button class="btn sm" data-t="back">Back</button><button class="btn sm primary" data-t="next">Next</button></div></div>`); root.id = 'tour'; document.body.append(root);
-  const hole = $('.tour-hole', root), card = $('.tour-card', root);
-  const finish = () => { tourSide(false); demo.stop(); root.remove(); document.removeEventListener('keydown', key, true); removeEventListener('resize', draw); saveSettings({ tourDone: true }); };
-  const draw = () => {
-    const st = steps[i]; tourSide(!!st.side); const tgt = st.sel ? $(st.sel) : null; $('.tour-t', root).textContent = st.t; $('.tour-b', root).textContent = st.b; if (st.list) $('.tour-b', root).insertAdjacentHTML('beforeend', `<ul class="tour-l">${st.list.map(([a, w]) => `<li><b>${esc(a)}</b><span>${esc(w)}</span></li>`).join('')}</ul>`); const pvEl = $('.tour-pv', root); pvEl.innerHTML = st.demo || (st.pv && window.Previews ? Previews.html(st.pv) : ''); pvEl.style.display = pvEl.innerHTML ? '' : 'none'; if (pvEl.innerHTML && !st.demo && window.Previews) Previews.mount(pvEl); $('.tour-n', root).textContent = `${i + 1} of ${steps.length}`;
-    $('[data-t=back]', root).style.visibility = i ? 'visible' : 'hidden'; $('[data-t=next]', root).textContent = i === steps.length - 1 ? 'Finish' : 'Next'; $('[data-t=skip]', root).style.display = i === steps.length - 1 ? 'none' : '';
-    const w = 380, h = card.offsetHeight || 170;
-    // The card never sits on the stream window: it picks the nearest spot that does not touch it
-    const setCard = (cx, cy) => {
-      cx = Math.max(10, Math.min(innerWidth - w - 10, cx)); cy = Math.max(10, Math.min(innerHeight - h - 10, cy));
-      const pe = $('.tourpip') || $('#pip'), pr = pe && !pe.classList.contains('hidden') ? pe.getBoundingClientRect() : null, bad = (x, y) => pr && hit(pr, { left: x - 8, right: x + w + 8, top: y - 8, bottom: y + h + 8 });
-      if (bad(cx, cy)) { const alts = [[(innerWidth - w) / 2, (innerHeight - h) / 2], [10, innerHeight - h - 10], [innerWidth - w - 10, innerHeight - h - 10], [10, 60], [innerWidth - w - 10, 60], [(innerWidth - w) / 2, 60], [(innerWidth - w) / 2, innerHeight - h - 10]].sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy)); const f = alts.find(([x, y]) => !bad(x, y)); if (f) [cx, cy] = f; }
-      card.style.left = cx + 'px'; card.style.top = cy + 'px';
-    };
-    if (!tgt) { hole.style.cssText = 'left:50%;top:50%;width:0;height:0'; setCard((innerWidth - w) / 2, (innerHeight - h) / 2); return; }
-    const r0 = tgt.getBoundingClientRect(), t2 = st.sel2 && $(st.sel2), r2 = t2 && t2.getBoundingClientRect(), r = r2 && r2.width ? { left: Math.min(r0.left, r2.left), top: Math.min(r0.top, r2.top), right: Math.max(r0.right, r2.right), bottom: Math.max(r0.bottom, r2.bottom), get width() { return this.right - this.left; }, get height() { return this.bottom - this.top; } } : r0, p = 6, x = Math.max(0, r.left - p), y = Math.max(0, r.top - p), bw = Math.min(innerWidth - x, r.width + p * 2), bh = Math.min(innerHeight - y, r.height + p * 2);
-    hole.style.cssText = `left:${x}px;top:${y}px;width:${bw}px;height:${bh}px`;
-    let cx, cy; const room = { below: innerHeight - (y + bh), above: y, right: innerWidth - (x + bw), left: x };
-    if (room.below >= h + 16) { cy = y + bh + 12; cx = x; } else if (room.above >= h + 16) { cy = y - h - 12; cx = x; } else if (room.right >= w + 16) { cx = x + bw + 12; cy = y; } else if (room.left >= w + 16) { cx = x - w - 12; cy = y; } else { cx = (innerWidth - w) / 2; cy = (innerHeight - h) / 2; }
-    setCard(cx, cy);
+  const root = el('div', '', `<div class="tour-hole"></div><div class="tour-card" role="dialog" aria-labelledby="tour-t" aria-describedby="tour-b" tabindex="-1"><div class="tour-t" id="tour-t"></div><div class="tour-b" id="tour-b" aria-live="polite"></div><div class="tour-f"><span class="tour-n"></span><span class="grow"></span><button class="btn sm ghost" data-t="skip">Skip</button><button class="btn sm" data-t="back">Back</button><button class="btn sm primary" data-t="next">Next</button></div></div>`); root.id = 'tour'; document.body.append(root);
+  const hole = $('.tour-hole', root), card = $('.tour-card', root), nextB = $('[data-t=next]', root);
+  const finish = (hl) => { tourSide(false); if (demo) demo.remove(); root.remove(); document.removeEventListener('keydown', key, true); ['pointerdown', 'mousedown', 'click', 'contextmenu', 'dblclick'].forEach((t) => document.removeEventListener(t, guard, true)); removeEventListener('resize', place); saveSettings({ tourDone: true }); if (hl) askHlSuggest(); else if (back && back.isConnected) back.focus(); };
+  const place = () => {
+    const st = steps[i], tgt = st.sel ? $(st.sel) : null, w = card.offsetWidth, h = card.offsetHeight, G = 12;
+    const at = (x, y) => { card.style.left = Math.max(10, Math.min(innerWidth - w - 10, x)) + 'px'; card.style.top = Math.max(10, Math.min(innerHeight - h - 10, y)) + 'px'; };
+    if (!tgt || !vis(tgt)) { hole.style.cssText = 'left:50%;top:50%;width:0;height:0'; return at((innerWidth - w) / 2, (innerHeight - h) / 2); }
+    const rs = [tgt, st.sel2 && $(st.sel2)].filter(vis).map((e) => e.getBoundingClientRect()), p = 6;
+    const x = Math.max(0, Math.min(...rs.map((r) => r.left)) - p), y = Math.max(0, Math.min(...rs.map((r) => r.top)) - p), x2 = Math.min(innerWidth, Math.max(...rs.map((r) => r.right)) + p), y2 = Math.min(innerHeight, Math.max(...rs.map((r) => r.bottom)) + p);
+    hole.style.cssText = `left:${x}px;top:${y}px;width:${x2 - x}px;height:${y2 - y}px`;
+    if (st.practice) { const l = $('.td-list', tgt).lastElementChild.getBoundingClientRect(); return at((x + x2 - w) / 2, l.bottom + 24); } // under the practice messages, never over them
+    if (innerHeight - y2 >= h + G * 2) at(x, y2 + G); else if (x >= w + G * 2) at(x - w - G, Math.max(y, 60)); else if (innerWidth - x2 >= w + G * 2) at(x2 + G, y); else if (y >= h + G * 2) at(x, y - h - G); else at((innerWidth - w) / 2, (innerHeight - h) / 2);
   };
-  const go = (d) => { i += d; if (i >= steps.length) return finish(); if (i < 0) i = 0; draw(); };
-  const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish(); } else if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); go(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); go(-1); } };
-  document.addEventListener('keydown', key, true); addEventListener('resize', draw);
-  root.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.t === 'next') go(1); else if (b.dataset.t === 'back') go(-1); else finish(); };
-  draw(); draw();
+  const draw = () => {
+    const st = steps[i]; tourSide(!!st.side); if (st.practice && !demo) demo = buildPractice(() => { acted = true; $('.tour-b', root).textContent = st.done; place(); nextB.focus(); }); else if (!st.practice && demo) { demo.remove(); demo = null; acted = false; }
+    $('.tour-t', root).textContent = st.t; $('.tour-b', root).textContent = st.practice && acted ? st.done : st.b;
+    if (st.list) $('.tour-b', root).insertAdjacentHTML('beforeend', `<ul class="tour-l">${st.list.map(([a, w]) => `<li><b>${esc(a)}</b><span>${esc(w)}</span></li>`).join('')}</ul>`);
+    $('.tour-n', root).textContent = `${i + 1} of ${steps.length}`; $('[data-t=back]', root).classList.toggle('hidden', !i || !!st.last);
+    const hl = st.last && hlSuggestions().length > 0, sk = $('[data-t=skip]', root); sk.textContent = st.last ? 'Choose alert words' : 'Skip'; sk.classList.toggle('hidden', !!st.last && !hl); nextB.textContent = st.last ? 'Start chatting' : 'Next';
+    place(); nextB.focus();
+  };
+  const go = (d) => { i = Math.max(0, i + d); if (i >= steps.length) return finish(); draw(); };
+  // Only the card and the practice chat take clicks and keys while the guide is open
+  const mine = (e) => card.contains(e.target) || (demo && demo.contains(e.target)) || (e.target.closest && e.target.closest('.toast'));
+  const guard = (e) => { if (!mine(e)) { e.preventDefault(); e.stopPropagation(); } };
+  const key = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return finish(); }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); return go(e.key === 'ArrowRight' ? 1 : -1); }
+    if (e.key === 'Tab') { const f = [...(demo ? demo.querySelectorAll('button') : []), ...card.querySelectorAll('button')].filter((b) => b.offsetWidth); const k = f.indexOf(document.activeElement); e.preventDefault(); e.stopPropagation(); f[(k + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); return; }
+    if (!mine(e)) { e.preventDefault(); e.stopPropagation(); }
+  };
+  document.addEventListener('keydown', key, true); ['pointerdown', 'mousedown', 'click', 'contextmenu', 'dblclick'].forEach((t) => document.addEventListener(t, guard, true)); addEventListener('resize', place);
+  card.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.t === 'next') go(1); else if (b.dataset.t === 'back') go(-1); else finish(!!steps[i].last); };
+  draw(); setTimeout(() => root.isConnected && place(), 300); // the panel slides open
 }
 
 /* ---------- AutoMod messages in chat (Settings > Moderation > AutoMod in chat) ---------- */
@@ -634,6 +620,7 @@ async function checkNotice() {
 const verLess = (a, b) => { const x = String(a).split('.').map((n) => parseInt(n) || 0), y = String(b).split('.').map((n) => parseInt(n) || 0); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
 let noteGone = '';
 async function checkFlags() {
+  Opt.check();
   try {
     const r = await cg.http({ url: 'https://yappy.chat/api/flags?t=' + Math.floor(Date.now() / 60000) }); if (!r || r.status !== 200 || !r.json) return;
     const f = r.json, before = JSON.stringify((S.flags || {}).off || {}); S.flags = { off: f.off || {}, banner: f.banner || null, minVersion: f.minVersion || '', minText: f.minText || '' };
@@ -657,7 +644,7 @@ const AWAY_MS = 10 * 60000; let awayAt = 0, awaySnap = null;
 addEventListener('blur', () => { if (!awayAt) { awayAt = Date.now(); awaySnap = { ...S.unseen }; } });
 addEventListener('focus', () => {
   if (!awayAt) return; const mins = Math.round((Date.now() - awayAt) / 60000), snap = awaySnap || {}; awayAt = 0; if (mins * 60000 < AWAY_MS || !S.me) return;
-  const d = (k) => Math.max(0, (S.unseen[k] || 0) - (snap[k] || 0)), parts = [[d('mentions'), 'mention'], [d('automod'), 'AutoMod hold'], [d('unbans'), 'unban request'], [d('whispers'), 'whisper'], [d('links'), 'link to check']].filter(([n]) => n).map(([n, l]) => `${n} ${l}${n === 1 ? '' : 's'}`);
+  const d = (k) => (dotOn(k) ? Math.max(0, (S.unseen[k] || 0) - (snap[k] || 0)) : 0), parts = [[d('mentions'), 'mention'], [d('automod'), 'AutoMod hold'], [d('unbans'), 'unban request'], [d('whispers'), 'whisper'], [d('links'), 'link to check']].filter(([n]) => n).map(([n, l]) => `${n} ${l}${n === 1 ? '' : 's'}`);
   if (!parts.length) return;
   notifyYappy(`Welcome back! While you were away (${mins >= 60 ? Math.round(mins / 6) / 10 + ' h' : mins + ' min'}): ${parts.join(', ')}.`, [{ label: 'Open Activity', primary: true, fn: () => openSide() }], 'away');
 });
@@ -689,7 +676,7 @@ function askUseAs(then) {
 // When an ID comes back with a new name: their messages get a "was oldname" tag for a week, and your notes and watch list follow them.
 const NAMES_SEEN = new Map(), namesQ = []; let namesQT = 0;
 function nameSeen(uid, login) {
-  if (!uid || !login || NAMES_SEEN.get(uid) === login) return; if (NAMES_SEEN.size > 50000) NAMES_SEEN.clear();
+  if (!uid || !login || NAMES_SEEN.get(uid) === login || Opt.person(uid, login)) return; if (NAMES_SEEN.size > 50000) NAMES_SEEN.clear();
   NAMES_SEEN.set(uid, login); namesQ.push([String(uid), login]); if (!namesQT) namesQT = setTimeout(flushNamesQ, 5000);
 }
 async function flushNamesQ() {

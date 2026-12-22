@@ -124,7 +124,7 @@ function handleLine(line) {
     case 'PRIVMSG': if (c) onChat(c, p); break;
     case 'JOIN': case 'PART': if (c) { const u = p.prefix.split('!')[0]; if (u) { c.present = c.present || new Set(); p.cmd === 'JOIN' ? c.present.add(u) : c.present.delete(u); } if (S.settings.trackJoins !== false) trackJP(c, p); } break;
     case '353': { const cc = S.chats.get((p.params[p.params.length - 1] || '').replace('#', '')); if (cc) { cc.present = cc.present || new Set(); (p.trailing || '').split(' ').filter(Boolean).forEach((n) => cc.present.add(n)); } break; }
-    case 'USERSTATE': if (c) { if (c.lastOwn) c.lastOwn.ok = true; const was = isMod(c), first = !c.selfTags; c.selfTags = p.tags; refreshTools(c); if (was !== isMod(c) || first) { if (c.login === S.active) renderStats(); syncPlaceholder(); } if (c.view) c.view.classList.toggle('notmodhere', !isMod(c) && !isOwner(c)); /* lines drawn before Twitch said you don't moderate here lose their mod buttons */ if (c.subbed !== 'mod') subscribeES(c); } break;
+    case 'USERSTATE': if (c) { if (c.lastOwn) c.lastOwn.ok = true; const was = isMod(c), first = !c.selfTags; c.selfTags = p.tags; refreshTools(c); if (was !== isMod(c) || first) { if (c.login === S.active) renderStats(); syncPlaceholder(); renderSideSoon(); } if (c.view) c.view.classList.toggle('notmodhere', !isMod(c) && !isOwner(c)); /* lines drawn before Twitch said you don't moderate here lose their mod buttons */ if (c.subbed !== 'mod') subscribeES(c); } break;
     case 'ROOMSTATE': if (c) { c.gotRoom = true; c.joinTry = 0; connPaint(); Object.assign(c.modes, p.tags); syncPlaceholder(); if (c.login === S.active) renderStats(); } break;
     case 'USERNOTICE': if (c && !(p.tags['source-room-id'] && p.tags['source-room-id'] !== p.tags['room-id'])) { const sys = unesc(p.tags['system-msg'] || ''), txt = sys + (p.trailing ? ' ' + p.trailing : ''); if (isDropNotice(p.tags['msg-id'], sys)) dropNotice(c, txt, p.tags.id); else eventNotice(c, p, sys); if (p.tags['msg-id'] === 'raid') onRaid(c, p); } break;
     case 'NOTICE':
@@ -154,13 +154,13 @@ function pruneFeeds() {
   const ma = modActList().length; S.unseen.modact = Math.min(S.unseen.modact || 0, ma); const maChanged = ma !== S._maN; S._maN = ma; // Mod activity lines expire after 10 minutes
   return S.firsts.length + S.jp.length !== n0 || maChanged; // true when something expired
 }
-// In chats you don't moderate, a deleted message's words are hidden, as Twitch shows it to viewers (and as Twitch asks apps to do). Where you moderate,
-// Settings > Appearance > "Keep deleted messages visible" decides.
-function markGone(node, label, red, c) { if (node.classList.contains('gone')) return; node.classList.add('gone', 'justgone'); setTimeout(() => node.classList.remove('justgone'), 900); if (c && !(isMod(c) || isOwner(c))) node.classList.add('gone-v'); node.querySelector('.line').prepend(el('span', 'tag' + (red ? ' red' : ''), esc(label))); }
+// A removed message stays where it was, grey and in italics, in every chat. Settings > Appearance > "Keep deleted messages visible" can hide the words instead.
+function markGone(node, label, red, c) { if (node.classList.contains('gone')) return; node.classList.add('gone', 'justgone'); setTimeout(() => node.classList.remove('justgone'), 900); node.querySelector('.line').prepend(el('span', 'tag gtag' + (red ? ' red' : ''), esc(label))); }
 function onClear(c, p) {
   const who = p.trailing, dur = p.tags['ban-duration'];
   if (!who) { logAct(c, 'clear', 'Chat was cleared'); return notice(c, 'Chat was cleared by a moderator', 'mod'); }
-  c.list.querySelectorAll(`.msg[data-user="${who.replace(/\W/g, '')}"]`).forEach((n) => markGone(n, (dur ? 'timed out ' + fmtDur(+dur) : 'banned') + byWho(c, who), true, c));
+  const wl = who.replace(/\W/g, ''), waiting = (c.heldNodes || []).filter((n) => n.dataset && n.dataset.user === wl && n.classList.contains('msg')); // also the lines still waiting because the pointer is on the chat
+  [...c.list.querySelectorAll(`.msg[data-user="${wl}"]`), ...waiting].forEach((n) => markGone(n, (dur ? 'timed out ' + fmtDur(+dur) : 'banned') + byWho(c, who), true, c));
   noteTimeout(c, who, dur ? +dur * 1000 : 0); const nm0 = dn(c, who), text = dur ? `${nm0} was timed out for ${fmtDurLong(+dur)}` : `${nm0} was banned`;
   { const n = el('div', 'notice modn', `<b class="nlk" data-user="${esc(who.toLowerCase())}" data-tip="Open ${esc(dn(c, who))}'s user card">${esc(dn(c, who))}</b> ${dur ? 'was timed out for ' + fmtDurLong(+dur) : 'was banned'}${esc(byWho(c, who))}`); n.dataset.who = who.toLowerCase(); n.dataset.ts = Date.now(); if (byWho(c, who)) n.dataset.by = '1'; push(c, n); } logLine(c, `* ${text}`);
   const mine = c.mine && c.mine.get(who.toLowerCase()); if (!mine || Date.now() - mine > 4000) logAct(c, dur ? 'timeout' : 'ban', text, undefined, who);
@@ -191,6 +191,8 @@ function nameStyle(color, login) {
   const [h, s, l] = rgbToHsl(hex); return `--h:${h};--s:${s}%;--l:${l}%`;
 }
 const isMod = (c) => /(broadcaster|moderator)\//.test((c.selfTags && c.selfTags.badges) || '');
+// You can act on this chat (or Twitch hasn't said yet). False in a chat you only watch, where the mod tools, counters and lists step aside
+const modHere = (c) => !!c && !S.settings.notMod && (modKnown(c) || (!!S.me && c.id === S.me.id));
 const modKnown = (c) => !c.selfTags || c.selfTags.badges === undefined || isMod(c);
 const MODB = [['del', 'trash', 'Delete message (D)'], ['purge', 'eraser', 'Purge (P): clears their messages with a 1-second timeout'], ['to', 'clock', 'Timeout (T). Shift+T or right-click for other lengths'], ['ban', 'ban', 'Ban (B)'], ['warn', 'warn', 'Warn (W)']];
 const toolsHtml = (tl) => `<div class="tools">${tl & 1 ? modBtns() + '<i class="sep"></i>' : tl & 4 ? `<button class="mi purge" data-a="purge" data-tip="Purge (P): clears their messages with a 1-second timeout">${ico('eraser', 15)}</button><i class="sep"></i>` : ''}${tl & 2 ? `<button data-a="reply" data-tip="Reply (R)">${ico('reply', 15)}</button>${S.settings.notMod ? '' : `<button data-a="pin" data-tip="Pin message">${ico('pin', 15)}</button>`}<button data-a="macro" data-tip="Save as a macro">${ico('bolt', 15)}</button><button data-a="copy" data-tip="Copy message">${ico('copy', 15)}</button>` : ''}</div>`;
@@ -204,7 +206,7 @@ function onChat(c, p, hist) {
   const login = p.prefix.split('!')[0];
   const src = t['source-room-id'] || '', foreign = !!src && src !== t['room-id']; // shared chat: this message was sent in another streamer's chat
   const m = { id: t.id, uid: t['user-id'], login, name: t['display-name'] || login, color: t.color, badges: ((foreign ? t['source-badges'] : t.badges) || '').split(',').filter(Boolean), binfo: (foreign ? t['source-badge-info'] : t['badge-info']) || '', text, action, emotes: t.emotes, ts: +t['tmi-sent-ts'] || Date.now(), first: !hist && !foreign && t['first-msg'] === '1', hist: !!hist, src, foreign, gifs: t.gifs || '', paid: t['pinned-chat-paid-amount'] ? { amount: +t['pinned-chat-paid-amount'], exp: +t['pinned-chat-paid-exponent'] || 0, cur: t['pinned-chat-paid-currency'] || '', level: t['pinned-chat-paid-level'] || '', sys: t['pinned-chat-paid-is-system-message'] === '1' } : null,
-    bits: +t.bits || 0, hl: t['msg-id'] === 'highlighted-message', reward: !!t['custom-reward-id'], fx: t['msg-id'] === 'animated-message' ? t['animation-id'] || 'effect' : '', giant: t['msg-id'] === 'gigantified-emote-message' }; // Bits, channel points and power-ups, marked like Twitch does
+    bits: +t.bits || 0, cpHl: t['msg-id'] === 'highlighted-message', reward: !!t['custom-reward-id'], fx: t['msg-id'] === 'animated-message' ? t['animation-id'] || 'effect' : '', giant: t['msg-id'] === 'gigantified-emote-message' }; // Bits, channel points and power-ups, marked like Twitch does
   nameSeen(m.uid, login);
   if (foreign) (c.sharedUsers || (c.sharedUsers = new Set())).add(login); // viewers from the other channels in a shared chat
   if (foreign && !hist && !c.shared && (!c.sharedCheck || Date.now() - c.sharedCheck > 30000)) { c.sharedCheck = Date.now(); loadShared(c).catch(() => {}); }
@@ -225,7 +227,6 @@ function userFlags(c, m, wasKnown) {
   return out;
 }
 function addMessage(c, m) {
-  if (!m.hist && c.login === S.active && !c.tn) tnLoad(c);
   const blk = !m.own && m.uid && S.blocked && S.blocked.has(String(m.uid)); if (blk && !(isMod(c) || isOwner(c))) return; // someone you blocked: hidden unless you moderate here
   if (m.foreign && S.settings.sharedMsgs === false) return; // Settings > Chat: leave out what other channels say in a shared chat
   if (m.id && !m.hist) { c.seenIds = c.seenIds || new Set(); if (c.seenIds.has(m.id)) return; c.seenIds.add(m.id); if (c.seenIds.size > 3000) c.seenIds = new Set([...c.seenIds].slice(-1500)); } // the same message can arrive twice (a reconnect, or a shared chat), but is shown and logged once
@@ -248,7 +249,7 @@ function addMessage(c, m) {
   const av = s.sharedAvatars !== false && m.src && (m.foreign || (c.shared && c.shared.ids.length > 1)) ? roomAv(c, m.src) : '';
   const pk = Perks.parts(m.uid), firstSeen = !hist && pk && pk.ent && !S.perkSeen.has(m.uid), isSelf = m.uid === S.me.id, canMod = !isSelf && m.id && modKnown(c) && !(m.foreign ? /(^|,)(broadcaster|moderator|lead_moderator|staff|admin)\//.test(m.badges.join(',')) : /broadcaster\//.test(m.badges.join(','))) && s.modButtons !== 'off' && !s.notMod && !((s.chanStyle || {})[c.login] || {}).noMod;
   if (pk && pk.mbg) d.className += ' ' + pk.mbg; // a supporter's message background (switched off in Settings by body.mbg-off)
-  const gutter = s.modButtons === 'always' && canMod, note = (s.notes || {})[m.login] || (tnNotes(c, m.uid).length ? { text: tnNotes(c, m.uid).map((x) => x.text).join(' · ') } : null);
+  const gutter = s.modButtons === 'always' && canMod, note = (s.notes || {})[m.login];
   // The hover toolbar is only built when the pointer reaches a message (see toolsHtml), so hundreds of messages do not each hold a dozen icons
   const tl = (s.modButtons === 'hover' && canMod ? 1 : 0) | (m.id && s.flyout ? 2 : 0) | (gutter ? 4 : 0); if (tl) d.dataset.tl = tl; // 4: the gutter shows four buttons, so Purge sits in the hover toolbar
   if (gutter) d.classList.add('hasmod'); else if (s.modButtons === 'always' && !s.notMod && modKnown(c) && isMod(c) && !((s.chanStyle || {})[c.login] || {}).noMod) d.classList.add('modpad'); // lines nobody can moderate (the streamer, other channels' mods) stay lined up with the rest
@@ -274,11 +275,11 @@ function addMessage(c, m) {
   if (hist) return push(c, d, true);
   if (m.own) c.lastOwn = { d, t: Date.now() };
   if (m.paid) { d.classList.add('paid', 'pinned'); d.querySelector('.line').prepend(el('span', 'tag pintag', esc(paidLabel(m.paid)))); }
-  push(c, d); spamNote(c, m, d); logLine(c, `${m.name}: ${m.text}`); watch(c, m); softStats(); if (m.paid) addPin(c, { key: 'paid:' + (m.id || m.ts), id: m.id, name: m.name, text: m.text, kind: 'paid', paid: m.paid, until: Date.now() + paidMs(m.paid.level) });
+  push(c, d); spamNote(c, m, d); logLine(c, `${m.name}: ${m.text}`, m); watch(c, m); softStats(); if (m.paid) addPin(c, { key: 'paid:' + (m.id || m.ts), id: m.id, name: m.name, text: m.text, kind: 'paid', paid: m.paid, until: Date.now() + paidMs(m.paid.level) });
   if (!m.foreign) { queueLinks(c, m); checkBanList(c, m); }
-  if (m.first && !m.own) { S.firsts.unshift({ c: c.login, uid: m.uid, login: m.login, name: m.name, text: m.text, ts: m.ts, id: m.id }); S.firsts.length = Math.min(S.firsts.length, 100); bump('firsts'); play('first', c.login); }
+  if (m.first && !m.own && modHere(c)) { S.firsts.unshift({ c: c.login, uid: m.uid, login: m.login, name: m.name, text: m.text, ts: m.ts, id: m.id }); S.firsts.length = Math.min(S.firsts.length, 100); bump('firsts'); play('first', c.login); }
   noteHit(c, m, hit, watched);
-  if (m.hl && !hit && !watched && !m.own && !m.foreign) play('highlight', c.login); // a channel-points Highlighted message uses the same sound as your highlights
+  if (m.cpHl && !hit && !watched && !m.own && !m.foreign) play('highlight', c.login); // a channel-points Highlighted message uses the same sound as your highlights
   if (hit || watched) { try { mentionPill(c, d, m.name); } catch (e) {} }
 }
 function notice(c, text, kind = '') { push(c, el('div', 'notice ' + (kind === 'mod' ? 'modn' : kind), esc(text || ''))); } // 'mod' alone is the mod-button gutter class, so notices use 'modn'
@@ -296,6 +297,7 @@ function push(c, node, hist) {
 }
 // Keeps a chat to its line limit. Scrolled up, the limit is much higher, and anything removed above is made up for in the scroll position, so what you are reading never moves.
 const upCap = (c) => 3100 + (c.histN || 0); // lines a chat may hold while you are scrolled up in it
+const TRIM_STEP = 25;
 const HELD_MAX = 3000; // waiting lines beyond this are dropped, oldest first (they would be trimmed on the way back down anyway)
 function hold(c, node) {
   const q = (c.heldNodes = c.heldNodes || []); q.push(node);
@@ -305,12 +307,17 @@ function hold(c, node) {
 function trimChat(c) {
   if (!c.stick && c.shown) return; // never while you are reading further up: see push()
   const cap = (c.shown ? 600 : 160) + (c.histN || 0) + (c.stick ? 0 : c.shown ? 2500 : 400); // a chat you can't see keeps less, even if you left it scrolled up
-  let over = c.list.children.length - cap; if (over <= 0) return;
+  let over = c.list.children.length - cap; if (over <= 0 || (c.shown && over < TRIM_STEP)) return; // a few at a time, not one per message
   const gone = []; for (let f = c.list.firstChild; f && gone.length < over; f = f.nextSibling) if (f !== c.histEnd) gone.push(f);
   // how far the lines that stay move up: measured once (reading each line's height between removals made the window re-measure for every line)
-  let lost = 0; if (!c.stick && c.shown && gone.length) { const last = gone[gone.length - 1], nx = last.nextElementSibling; lost = nx ? nx.offsetTop - gone[0].offsetTop : 0; }
+  const nx = c.shown && !inBusy && gone.length ? gone[gone.length - 1].nextElementSibling : null, /* (not worth measuring in a flood) */ y0 = nx ? nx.getBoundingClientRect().top : 0;
   gone.forEach((f) => { if (f.dataset && f.dataset.id) c.msgs.delete(f.dataset.id); f.remove(); });
-  if (lost) c.list.scrollTop -= lost;
+  if (!nx) return;
+  // Lines are rarely a whole number of screen pixels tall (Windows at 125% or 150%), so taking some away left the rest on slightly different
+  // pixels and the text shimmered. A sliver of padding at the top keeps every line on the pixels it was on.
+  const D = devicePixelRatio || 1, lost = y0 - nx.getBoundingClientRect().top, part = lost - Math.floor(lost * D + 1e-3) / D;
+  if (part > 0.01) { c.padT = ((c.padT || 0) + part) % (1 / D); c.list.style.paddingTop = `calc(var(--lpad,8px) + ${c.padT.toFixed(4)}px)`; }
+  if (!c.stick) c.list.scrollTop -= lost;
 }
 // The lines that waited while the pointer was over the chat now join it
 function flushHeld(c) {
@@ -323,19 +330,22 @@ function flushHeld(c) {
 }
 // One scroll per frame however many messages arrived, instead of a forced layout for every message
 // Scrolls to the newest line, then checks once more on the next frame: a line whose emotes or badges finished sizing can be a little taller than first drawn
-function stickScroll(c) { if (c.stickQ) return; c.stickQ = requestAnimationFrame(() => { c.stickQ = 0; if (!c.stick) return; const L = c.list; L.scrollTop = L.scrollHeight; requestAnimationFrame(() => { if (c.stick && L.scrollHeight - L.scrollTop - L.clientHeight > 1) L.scrollTop = L.scrollHeight; }); }); }
-function logLine(c, line) { if (S.settings.logging) cg.log(c.login, `[${new Date().toTimeString().slice(0, 8)}] ${line}`); }
+// The bottom, rounded to a whole screen pixel: at 125% or 150% Windows scaling a part-pixel scroll redrew every line slightly differently, which looked like shimmering text
+function toEnd(L) { const D = devicePixelRatio || 1; L.scrollTop = Math.floor((L.scrollHeight - L.clientHeight) * D) / D; }
+function stickScroll(c) { if (c.stickQ) return; c.stickQ = requestAnimationFrame(() => { c.stickQ = 0; if (!c.stick) return; const L = c.list; toEnd(L); requestAnimationFrame(() => { if (c.stick && L.scrollHeight - L.scrollTop - L.clientHeight > 1) toEnd(L); }); }); }
+function logLine(c, line, who) { if (S.settings.logging && !Opt.chan(c) && !(who && Opt.person(who.uid, who.login))) cg.log(c.login, `[${new Date().toTimeString().slice(0, 8)}] ${line}`); }
 // The message as plain text, with each emote as its name (so copying "gg PogChamp" keeps the emote, and pasting it into chat shows it again)
 const msgText = (node) => { const b = node && node.querySelector('.mt'); if (!b) return ''; const c = b.cloneNode(true); c.querySelectorAll('img').forEach((i) => i.replaceWith(document.createTextNode(i.getAttribute('alt') || ''))); return c.textContent.replace(/\s+/g, ' ').trim(); };
 
 /* ---------- Recent messages, so a chat is never empty when you open it ---------- */
 async function loadHistory(c) {
-  if (S.settings.history === false) return;
+  if (S.settings.history === false) return; await Opt.ready;
+  if (Opt.chan(c)) { c.optSaid = 1; return notice(c, `${c.name} has asked for this chat not to be saved, so there's no history here.`); }
   const n = Math.max(10, Math.min(800, +S.settings.historyCount || 100));
   const r = await cg.http({ url: `https://recent-messages.robotty.de/api/v2/recent-messages/${encodeURIComponent(c.login)}?limit=${n}` });
   if (!S.chats.has(c.login)) return; const lines = (r.json && r.json.messages) || []; let shown = 0;
-  for (const line of lines) { let p; try { p = parseIrc(line); } catch (e) { continue; } if (p.cmd === 'PRIVMSG') { try { onChat(c, p, true); shown++; } catch (e) { dbg('history line ' + e); } } }
-  c.histN = shown; if (shown) c.histEnd.classList.remove('hidden'); if (c.stick) c.list.scrollTop = c.list.scrollHeight; try { if (c.login === S.active) showNewLine(c); } catch (e) {}
+  for (const line of lines) { let p; try { p = parseIrc(line); } catch (e) { continue; } if (p.cmd === 'PRIVMSG' && !Opt.person(p.tags['user-id'], p.prefix.split('!')[0])) { try { onChat(c, p, true); shown++; if (p.tags['rm-deleted'] === '1') { const n = c.msgs.get(p.tags.id); if (n) { markGone(n, 'deleted', false, c); n.classList.remove('justgone'); } } } catch (e) { dbg('history line ' + e); } } }
+  c.histN = shown; if (shown) c.histEnd.classList.remove('hidden'); if (c.stick) toEnd(c.list); try { if (c.login === S.active) showNewLine(c); } catch (e) {}
   dbg(`history ${c.login}: ${shown} messages (status ${r.status}${r.json && r.json.error ? ', ' + r.json.error : ''})`);
 }
 
@@ -344,7 +354,7 @@ function applySearch(c, node) { const q = c.search; node.classList.toggle('nomat
 function runSearch(c) {
   const q = (c.search || '').toLowerCase(); c.list.classList.toggle('searching', !!q); let n = 0;
   c.list.querySelectorAll('.msg').forEach((node) => { applySearch({ search: q }, node); if (q && !node.classList.contains('nomatch')) n++; });
-  c.sbar.querySelector('.scount').textContent = q ? n + ' found' : ''; if (!q && c.stick) c.list.scrollTop = c.list.scrollHeight;
+  c.sbar.querySelector('.scount').textContent = q ? n + ' found' : ''; if (!q && c.stick) toEnd(c.list);
 }
 function toggleSearch(c) {
   c = c || cur(); if (!c) return; const open = c.sbar.classList.toggle('hidden') === false, i = c.sbar.querySelector('input');
@@ -374,14 +384,22 @@ function addEmotes(map, bttv, ffz, stv) {
   const abs = (u) => (u.startsWith('//') ? 'https:' + u : u);
   if (ffz && ffz.sets) Object.values(ffz.sets).forEach((set) => (set.emoticons || []).forEach((e) => map.set(e.name, { src: 'ffz', id: String(e.id || ''), url: abs(e.urls['2'] || e.urls['1']), fb: abs(e.urls['1'] || e.urls['2']), big: abs(e.urls['4'] || e.urls['2'] || e.urls['1']), by: (e.owner && (e.owner.display_name || e.owner.name)) || '' })));
   const sl = stv ? stv.emotes || (stv.emote_set && stv.emote_set.emotes) || [] : [];
-  sl.forEach((e) => map.set(e.name, { ...stvEm(e), by: (e.data && e.data.owner && (e.data.owner.display_name || e.data.owner.username)) || '' }));
+  sl.forEach((e) => map.set(e.name, { ...stvEm(e), by: (e.data && e.data.owner && (e.data.owner.display_name || e.data.owner.username)) || '', addBy: e.actor_id || '', addAt: +e.timestamp || 0 }));
+}
+// 7TV says who added each emote by account ID. Their name is looked up the first time you rest on one of their emotes, then remembered.
+const STV_NAME = new Map();
+async function stvName(id) {
+  if (!id || STV_NAME.has(id) || !/^\w{8,40}$/.test(id)) return; STV_NAME.set(id, null);
+  const r = await getJson('https://7tv.io/v3/gql?query=' + encodeURIComponent(`{user(id:"${id}"){id display_name username}}`)).catch(() => null), u = r && r.data && r.data.user;
+  if (u) STV_NAME.set(id, u.display_name || u.username || ''); else setTimeout(() => STV_NAME.delete(id), 60000); // couldn't ask: try again in a minute
+  tipRefresh();
 }
 // One emote from BetterTTV or 7TV as chat draws it (also used when one is added while YappyChat is open, see liveemotes.js)
 const bttvEm = (e) => ({ src: 'bttv', id: e.id, url: `https://cdn.betterttv.net/emote/${e.id}/2x.webp`, fb: `https://cdn.betterttv.net/emote/${e.id}/1x.webp https://cdn.betterttv.net/emote/${e.id}/3x.webp https://cdn.betterttv.net/emote/${e.id}/2x.png https://cdn.betterttv.net/emote/${e.id}/2x` });
 const stvEm = (e) => ({ src: '7tv', id: e.id, url: `https://cdn.7tv.app/emote/${e.id}/2x.webp`, fb: `https://cdn.7tv.app/emote/${e.id}/1x.webp https://cdn.7tv.app/emote/${e.id}/3x.webp https://cdn.7tv.app/emote/${e.id}/4x.webp https://cdn.7tv.app/emote/${e.id}/2x.avif https://cdn.7tv.app/emote/${e.id}/2x.png`, zw: !!((e.flags & 1) || (e.data && (e.data.flags & 256))) });
 async function loadChannelAssets(c) {
   const [b, f, s, cb, te] = await Promise.all([getJson('https://api.betterttv.net/3/cached/users/twitch/' + c.id), getJson('https://api.frankerfacez.com/v1/room/id/' + c.id), getJson('https://7tv.io/v3/users/twitch/' + c.id), helix('chat/badges', { query: { broadcaster_id: c.id } }), helix('chat/emotes', { query: { broadcaster_id: c.id } })]);
-  c.emotes.clear(); addEmotes(c.emotes, b, f, s); addBadges(c.badges, cb.json);
+  c.emotes.clear(); addEmotes(c.emotes, b, f, s); addBadges(c.badges, cb.json); if (s && s.user && s.user.id) STV_NAME.set(s.user.id, s.user.display_name || s.user.username || c.name);
   c.stvSet = (s && s.emote_set && s.emote_set.id) || ''; c.stvUser = (s && s.user && s.user.id) || ''; try { liveEmSync(); } catch (e) {} // watch this channel's 7TV set and BetterTTV list for changes
   // Use the image links Twitch itself returns for each emote (most reliable for subscriber emotes), with the CDN pattern as backup
   // The default image is animated for emotes that have an animation; Twitch's own static links are the backup
@@ -417,22 +435,33 @@ function cheerTok(c, w) {
   const n = +mm[2], tier = tiers.find((t) => n >= t.min) || tiers[tiers.length - 1]; return tier.url ? { t: 'c', url: tier.url, n, color: tier.color, name: w } : null;
 }
 const TW_EMOTE_KIND = new Map();
+// The shape of every emote seen so far, so the next message leaves the right space for it before the picture is drawn. Without it a line could wrap,
+// and the chat move, a moment after the message appeared.
+const EM_AR = new Map(); const emStyle = (t) => { const a = EM_AR.get(t.src + '|' + t.id) || (t.src === 'twitch' ? '1' : ''); return a ? ` style="aspect-ratio:auto ${a}"` : ''; };
+document.addEventListener('load', (e) => { const i = e.target; if (!(i instanceof HTMLImageElement) || !i.dataset.em || !i.naturalHeight) return; const k = i.dataset.em.split('|').slice(0, 2).join('|'); if (EM_AR.size > 8000) EM_AR.clear(); EM_AR.set(k, `${i.naturalWidth}/${i.naturalHeight}`); }, true);
 // The emote hover card, like Chatterino and 7TV: a large picture, the name, and where it's from (with who made it, for 7TV, BetterTTV and FrankerFaceZ)
 const EM_SRC = { '7tv': '7TV emote', bttv: 'BetterTTV emote', ffz: 'FrankerFaceZ emote' }, TW_KIND = { subscriptions: 'Subscriber emote', follower: 'Follower emote', bitstier: 'Bits emote', globals: 'Twitch global emote', smilies: 'Twitch global emote' };
 function emoteCard(img) {
   const [src, id, by] = String(img.dataset.em || '').split('|'), u = img.currentSrc || img.src;
   const big = src === 'twitch' ? u.replace(/\/[0-9.]+$/, '/3.0') : src === '7tv' ? u.replace(/\/[0-9]x\.(webp|avif|png|gif)$/, '/4x.$1') : src === 'bttv' ? u.replace(/\/[0-9]x(\.\w+)?$/, '/3x$1') : src === 'ffz' ? u.replace(/\/[0-9]$/, '/4') : u;
   let from = EM_SRC[src] || 'Twitch emote'; if (src === 'twitch') { const k = TW_EMOTE_KIND.get(id); if (k) from = (TW_KIND[k.kind] || 'Twitch emote') + (k.kind === 'subscriptions' || k.kind === 'follower' || k.kind === 'bitstier' ? ' · ' + k.chan : ''); }
-  return `<img class="emc-i" src="${esc(big)}" data-fb="${esc(u)}" alt="" referrerpolicy="no-referrer"><b>${esc(img.alt)}</b><span>${esc(from)}${by && src !== 'twitch' ? ' · by ' + esc(by) : ''}</span>`;
+  return `<img class="emc-i" src="${esc(big)}" data-fb="${esc(u)}" alt="" referrerpolicy="no-referrer"><b>${esc(img.alt)}</b><span>${esc(from)}${by && src !== 'twitch' ? ' · by ' + esc(by) : ''}</span>${emoteAdded(img, src, id)}`;
+}
+// "Added by …", for 7TV (BetterTTV and FrankerFaceZ don't say who added an emote)
+function emoteAdded(img, src, id) {
+  if (src !== '7tv') return ''; const box = img.closest('.chat'), c = (box && S.chats.get(box.dataset.login)) || cur(), e = c && (c.emotes.get(img.alt) || [...c.emotes.values()].find((x) => x.src === src && x.id === id)); if (!e || e.src !== src || e.id !== id) return '';
+  if (e.addBy && !STV_NAME.has(e.addBy)) stvName(e.addBy); const who = e.addName || STV_NAME.get(e.addBy) || '';
+  const d = e.addAt ? new Date(e.addAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  return who || d ? `<span class="emc-a">Added${who ? ` by <b>${esc(who)}</b>` : ''}${d ? `${who ? ', ' : ' '}${d}` : ''}</span>` : '';
 }
 // Highlighted messages, channel points, bits and power-ups: a background and a small tag, like Twitch
 function markSpecial(d, m) {
   const mt = d.querySelector('.mt'), tag = (txt, cls, tip) => { if (!mt) return; const x = el('span', 'tag sp ' + cls, esc(txt)); if (tip) x.dataset.tip = tip; mt.before(x); }; // just before what they wrote
-  if (m.hl) { d.classList.add('hlm'); tag('Highlighted', 'sptag', 'Highlighted with channel points'); }
+  if (m.cpHl) { d.classList.add('hlm'); tag('Highlighted', 'sptag', 'Highlighted with channel points'); }
   else if (m.reward) { d.classList.add('rwm'); tag('Channel points', 'sptag', 'Sent with a channel points reward'); }
-  if (m.bits) { d.classList.add('bitm'); tag(m.bits.toLocaleString() + (m.bits === 1 ? ' bit' : ' bits'), 'bittag', 'Cheered with Bits'); }
-  if (m.fx) { d.classList.add('fxm', 'fx-' + String(m.fx).replace(/[^a-z0-9-]/gi, '')); tag('Message effect', 'sptag', 'Power-up: a message effect bought with Bits'); }
-  if (m.giant) { const ems = d.querySelectorAll('.mt .emote'); const last = ems[ems.length - 1]; if (last) last.classList.add('giant'); d.classList.add('giantm'); tag('Giant emote', 'sptag', 'Power-up: an emote made giant with Bits'); }
+  if (m.bits) { d.classList.add('bitm'); if (!d.querySelector('.mt .cheer')) tag(m.bits.toLocaleString() + (m.bits === 1 ? ' bit' : ' bits'), 'bittag', 'Cheered with Bits'); } // the cheer itself shows the amount, so the tag only appears when it can't
+  if (m.fx) { d.classList.add('fxm', 'fx-' + String(m.fx).replace(/[^a-z0-9-]/gi, '')); } // the effect itself shows it, so no tag
+  if (m.giant) { const ems = d.querySelectorAll('.mt .emote'); const last = ems[ems.length - 1]; if (last) last.classList.add('giant'); d.classList.add('giantm'); } // the giant emote shows it, so no tag
 }
 function tokens(c, text, emotesTag, own, gifsTag, bits) {
   const cps = Array.from(text), ranges = [], out = []; let pos = 0;
@@ -451,7 +480,7 @@ function bodyHtml(toks) {
   return toks.map((t) => {
     if (t.t === 'g') return gifHtml(t);
     if (t.t === 'c') return `<span class="cheer" style="--cc:${esc(t.color)}" data-tip="${esc(t.name)}"><img class="emote" src="${esc(stillOn() ? stillUrl(t.url) : t.url)}" alt="${esc(t.name)}" referrerpolicy="no-referrer"><b>${t.n.toLocaleString()}</b></span>`;
-    if (t.t === 'e') return `<img class="emote${t.zw ? ' zw' : ''}" src="${esc(stillOn() ? stillUrl(t.url) : t.url)}" data-fb="${esc(t.fb || '')}" alt="${esc(t.name)}" data-em="${esc([t.src || '', t.id || '', t.by || ''].join('|'))}" referrerpolicy="no-referrer">`;
+    if (t.t === 'e') return `<img class="emote${t.zw ? ' zw' : ''}" src="${esc(stillOn() ? stillUrl(t.url) : t.url)}" data-fb="${esc(t.fb || '')}" alt="${esc(t.name)}" data-em="${esc([t.src || '', t.id || '', t.by || ''].join('|'))}" decoding="sync"${emStyle(t)} referrerpolicy="no-referrer">`;
     const w = t.w, tail = (w.match(/[.,!?;:)\]]+$/) || [''])[0], core = tail ? w.slice(0, -tail.length) : w;
     if (blHit(w)) return `<span class="bl" tabindex="0" data-tip="Hidden by your blacklist. Hover to reveal">${esc(w)}</span>`;
     if (core.length > 3 && LINK_RX.test(core)) { const href = /^https?:/i.test(core) ? core : 'https://' + core; return `<a class="lnk" href="#" data-url="${esc(href)}" data-tip="${esc(href)}">${esc(core)}</a>${esc(tail)}`; }
@@ -810,11 +839,14 @@ async function userHistory(c, login, u, card) {
   const box = $('#uc-hist', card), ymd = (ms) => { const d = new Date(ms), z = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
   // The same message can come from this session, the saved logs and Twitch's history service, with times a second or two apart: match them by text and time so each shows once
   // A row remembers which sources have it, so a message that all three have still shows once. Lines with no text (an empty log line, a message that was only removed) are left out.
+  // Messages are matched with emoji left out (saved logs write 🔥 as :fire:). Older logs could be filed under the day before (a morning east of Greenwich), so a log line exactly a day out also counts.
+  const key = (s) => String(s || '').replace(/:[a-z0-9_+-]+:/gi, '').replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u200d\ufe0f\u200b\u3164]/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
   const rows = [], add = (src, d, t, text, ms, i, emo, gifs, am) => {
     if (!String(text == null ? '' : text).replace(/[\s\u200b\u3164\ufe0f]+/g, '')) return;
-    const near = rows.find((r) => r.text === text && Math.abs(r.ms - ms) <= 8000 && !r.srcs.has(src));
+    const k = key(text), close = (r) => { const gap = Math.abs(r.ms - ms); return gap <= 8000 || (src === 'log' && Math.abs(gap - 864e5) <= 8000); };
+    const near = rows.find((r) => r.k === k && close(r) && !r.srcs.has(src));
     if (near) { near.srcs.add(src); if (near.i == null && i != null) { near.i = i; } if (!near.emo && emo) near.emo = emo; if (!near.gifs && gifs) near.gifs = gifs; return; }
-    rows.push({ srcs: new Set([src]), src, d, t, text, ms, i, emo, gifs, am });
+    rows.push({ srcs: new Set([src]), src, d, t, text, ms, i, emo, gifs, am, k });
   };
   // Shown at once with what this session saw, then again as the saved logs and Twitch's recent messages arrive (each can take a moment)
   let pending = 2, first = true;
@@ -836,6 +868,7 @@ async function userHistory(c, login, u, card) {
   if (at || first) box.scrollTop = box.scrollHeight; first = false;
   };
   (u.msgs || []).forEach((m, i) => add('live', ymd(m.ts), new Date(m.ts).toTimeString().slice(0, 8), m.text, m.ts, i, m.emo, m.gifs, m.am));
+  if (Opt.chan(c) || Opt.person(u.id, login)) { pending = 0; first = true; draw(); box.insertAdjacentHTML('afterbegin', `<div class="faint">${esc(Opt.chan(c) ? c.name + ' has asked for this chat not to be saved.' : (u.name || login) + ' has asked for their messages not to be saved.')} Only messages from this session show here.</div>`); return; }
   draw();
   const logs = (async () => { try { let old = []; try { old = u.id && cg.namesPast ? ((await cg.namesPast(u.id)) || []).map((x) => x.login) : []; } catch (e) {} /* their saved logs under earlier names too */
     const f = (await (cg.userLogs && cg.userLogs(c.login, [login, u.name, ...old]))) || []; f.forEach((x) => add('log', x.d, x.t, x.text, Date.parse(x.d + 'T' + x.t) || 0)); } catch (e) {} pending--; draw(); })();
@@ -845,6 +878,7 @@ async function userHistory(c, login, u, card) {
 // Twitch's recent-messages service, fetched once a minute per channel at most (every card in that channel shares it) and never waited on for more than 5 seconds
 const RECENT = new Map();
 function recentMsgs(chan) {
+  if (Opt.chan({ login: chan })) return Promise.resolve([]);
   const hit = RECENT.get(chan); if (hit && Date.now() - hit.at < 60000) return hit.p;
   const p = Promise.race([cg.http({ url: `https://recent-messages.robotty.de/api/v2/recent-messages/${encodeURIComponent(chan)}?limit=800` }).then((r) => (r.json && r.json.messages) || []), new Promise((res) => setTimeout(() => res([]), 5000))]).catch(() => []);
   RECENT.set(chan, { at: Date.now(), p }); return p;
@@ -866,7 +900,7 @@ async function openCard(c, login, anchor, host) { // host: show the card inside 
     `<div class="uc-tabs" role="tablist">${tabB('m', 'Messages', '…')}${tabB('w', 'Warnings', 0)}${tabB('t', 'Timeouts', 0)}${tabB('b', 'Bans', 0)}${tabB('n', 'Notes', 0)}</div>` +
     `<div class="uc-pane" data-p="m"><input class="uc-find" id="uc-find" type="search" aria-label="Search their messages" placeholder="Search" spellcheck="false" autocomplete="off"><div class="uc-msgs tall" id="uc-hist"><div class="faint">Loading…</div></div></div>` +
     ['w', 't', 'b'].map((k) => `<div class="uc-pane hidden" data-p="${k}"><div class="uc-msgs tall uc-recs" id="uc-r${k}"></div></div>`).join('') +
-    `<div class="uc-pane hidden" data-p="n"><div class="uc-msgs uc-notes" id="uc-nl"></div>${tnTeam(c) ? `<div class="seg uc-share" role="group" aria-label="Who can see this note"><button type="button" data-share="0" class="on">Only me</button><button type="button" data-share="1">Mod team</button></div>` : ''}<div class="uc-nadd"><textarea id="uc-note" aria-label="Add a note" class="sens-i" rows="2" maxlength="1000" placeholder="Add a note about ${esc(u.name)}"></textarea><button class="btn sm primary" id="uc-nsave" data-tip="Add note (Ctrl+Enter)">Add</button></div><div class="faint" id="uc-nfoot">Only you can see notes. They are saved on this computer.</div></div>` +
+    `<div class="uc-pane hidden" data-p="n"><div class="uc-msgs uc-notes" id="uc-nl"></div><div class="uc-nadd"><textarea id="uc-note" aria-label="Add a note" class="sens-i" rows="2" maxlength="1000" placeholder="Add a note about ${esc(u.name)}"></textarea><button class="btn sm primary" id="uc-nsave" data-tip="Add note (Ctrl+Enter)">Add</button></div><div class="faint" id="uc-nfoot">Only you can see notes. They are saved on this computer.</div></div>` +
     `<div class="faint uc-recnote hidden">What YappyChat saw in ${esc(c.name)} while it was open. Twitch does not give apps the full history.</div>`);
   /* Nickname: shown instead of their name in chat and here, with their Twitch name beside it. Empty removes it. */
   n._uid = u.id; n._real = u.name;
@@ -887,29 +921,19 @@ async function openCard(c, login, anchor, host) { // host: show the card inside 
   const REC = { w: ['warn'], t: ['timeout', 'untimeout'], b: ['ban', 'unban', 'unbanreq'] }, COUNT = { w: 'warn', t: 'timeout', b: 'ban' }, EMPTY = { w: 'No warnings', t: 'No timeouts', b: 'No bans' };
   const who = (x) => (x.by && !String(x.text).startsWith(x.by + ' ') ? `<b>${esc(x.by)}</b> ` : ''), recRow = (x) => `<div class="uc-rec k-${esc(x.kind)}"><div class="uc-rh">${ico(KIND_ICON[x.kind] || 'file', 13)}<span class="tx">${who(x)}${esc(x.text)}</span><span class="t">${tm(x.ts)}</span></div>${x.msg ? `<div class="uc-rq">${esc(x.msg)}</div>` : ''}</div>`;
   Object.keys(REC).forEach((k) => { const l = evs.filter((x) => REC[k].includes(x.kind)); ucCnt($('#ut-' + k, n), String(l.filter((x) => x.kind === COUNT[k]).length)); $('#uc-r' + k, n).innerHTML = l.map(recRow).join('') || `<div class="uc-sub uc-none">${EMPTY[k]} recorded for ${esc(u.name)} in ${esc(c.name)}.</div>`; });
-  const shareOn = () => !!n.querySelector('.uc-share [data-share="1"].on');
   const drawNotes = () => {
-    const l = noteList(login), sh = tnNotes(c, n._uid || u.id); ucCnt($('#ut-n', n), String(l.length + sh.length));
+    const l = noteList(login); ucCnt($('#ut-n', n), String(l.length));
     const mine = (x, i) => `<div class="uc-note"><div class="uc-rh"><span class="t">${tm(x.ts)}</span><button class="x" data-nx="${i}" data-tip="Delete this note" aria-label="Delete note">${ico('trash', 13)}</button></div><div class="uc-nt">${esc(x.text)}</div></div>`;
-    const team = (x) => `<div class="uc-note shared"><div class="uc-rh"><span class="uc-ntag">Mod team</span><span class="tx faint">${esc(x.by)}</span><span class="t">${tm(x.ts)}</span>${x.mine || isOwner(c) ? `<button class="x" data-tn="${x.id}" data-tip="Delete this note for the whole team" aria-label="Delete shared note">${ico('trash', 13)}</button>` : ''}</div><div class="uc-nt">${esc(x.text)}</div></div>`;
-    $('#uc-nl', n).innerHTML = sh.map(team).join('') + l.map(mine).join('') || `<div class="uc-sub uc-none">No notes yet.</div>`;
+    $('#uc-nl', n).innerHTML = l.map(mine).join('') || `<div class="uc-sub uc-none">No notes yet.</div>`;
   };
-  drawNotes(); n._evs = evs; if (tnTeam(c)) tnLoad(c, 20000).then((fresh) => { if (fresh && n.isConnected) drawNotes(); });
+  drawNotes(); n._evs = evs;
   { const f = $('#uc-find', n); f.oninput = () => { const q = f.value.trim().toLowerCase(), box = $('#uc-hist', n); let shown = 0; box.querySelectorAll('.uc-m').forEach((r) => { const hit = !q || r.textContent.toLowerCase().includes(q); r.classList.toggle('hidden', !hit); if (hit) shown++; }); let nf = $('.uc-nf', box); if (q && !shown) { if (!nf) box.append(el('div', 'faint uc-nf', 'No messages with that word.')); } else if (nf) nf.remove(); }; }
   userHistory(c, login, u, n); // older messages from the saved logs and Twitch's recent messages, so the card shows more than this session
   let uid = u.id, t0 = 0;
   if (u.id) showPastNames(n, u.id, c, u);
-  const noteAdd = async () => {
+  const noteAdd = () => {
     const t = $('#uc-note', n), v = t.value.trim(); if (!v) return;
-    if (!shareOn()) { addNote(login, v); t.value = ''; return drawNotes(); }
-    const id = n._uid || u.id; if (!id) return toast('Still looking this person up. Try again in a moment.');
-    const go = async (again) => {
-      const r = await tnCall('POST', '/api/team-notes', { channel: c.id, user: String(id), login, text: v });
-      if (r && r.status === 200 && r.json && r.json.note) { const tn = c.tn || (c.tn = { notes: {}, at: Date.now(), state: 'ok' }); (tn.notes[id] = tn.notes[id] || []).push(r.json.note); t.value = ''; return drawNotes(); }
-      if (r && r.status === 403 && r.json && r.json.error === 'scope' && !again) return askScope('user:read:moderated_channels', () => go(true)); // asks Twitch which channels you moderate, so the server can check
-      err(r && r.json && r.json.error === 'scope' ? "Twitch didn't confirm that you moderate here. Log out and back in, then try once more." : (r && r.json && r.json.error) || "Couldn't reach YappyChat. Your note was not saved.");
-    };
-    await go(false);
+    addNote(login, v); t.value = ''; drawNotes();
   };
   $('#uc-note', n).onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); noteAdd(); } };
   const r = await helix('users', { query: { login } }), info = r.json && r.json.data && r.json.data[0];
@@ -950,8 +974,6 @@ async function openCard(c, login, anchor, host) { // host: show the card inside 
     if (b.id === 'uc-wsave') { const r = reason(); if (!r) return err('Type the reason first, then save it.'); if (savedWarns().includes(r)) return toast('Already saved', { ms: 1500 }); if (savedWarns().length >= 20) return toast('You can save 20 reasons. Remove one in Settings > Moderation.', { ms: 3000 }); saveSettings({ warnSaved: [...savedWarns(), r] }); chips(); return toast('Reason saved. Edit them in Settings > Moderation.', { ms: 2500 }); }
     if (b.id === 'uc-nsave') return noteAdd();
     if (b.id === 'uc-more') { const r = $('#uc-morerow', n), open = r.classList.toggle('hidden'); b.classList.toggle('on', !open); return; }
-    if (b.dataset.share !== undefined) { n.querySelectorAll('.uc-share button').forEach((x) => x.classList.toggle('on', x === b)); $('#uc-nfoot', n).textContent = b.dataset.share === '1' ? `Every moderator of ${c.name} can see this note. It is saved on YappyChat's server, not on this computer.` : 'Only you can see notes. They are saved on this computer.'; return; }
-    if (b.dataset.tn !== undefined) { const r = await tnCall('POST', '/api/team-notes/delete', { channel: c.id, id: +b.dataset.tn }); if (r && (r.status === 200 || r.status === 404)) { const t = c.tn, id = n._uid || u.id; if (t && t.notes[id]) { t.notes[id] = t.notes[id].filter((x) => String(x.id) !== b.dataset.tn); if (!t.notes[id].length) delete t.notes[id]; } return drawNotes(); } return err((r && r.json && r.json.error) || "Couldn't reach YappyChat. The note was not deleted."); }
     if (b.dataset.nx !== undefined) { saveNotes(login, noteList(login).filter((x, i) => i !== +b.dataset.nx)); return drawNotes(); }
     if (b.dataset.ut) { n.querySelectorAll('[data-ut]').forEach((x) => x.classList.toggle('on', x === b)); n.querySelectorAll('.uc-pane').forEach((p) => p.classList.toggle('hidden', p.dataset.p !== b.dataset.ut)); $('.uc-recnote', n).classList.toggle('hidden', !'wtb'.includes(b.dataset.ut)); const hb = $('#uc-hist', n); if (b.dataset.ut === 'm' && hb) hb.scrollTop = hb.scrollHeight; return; }
     if (b.classList.contains('x')) { const row = b.closest('.uc-m'), m = u.msgs[+row.dataset.i]; del(c, m.id, m.text, login); m.del = true; row.classList.add('del'); row.dataset.tip = 'Deleted'; b.remove(); return; }
@@ -985,7 +1007,7 @@ document.addEventListener('wheel', (e) => { if (!S.settings.reverseChat || e.ctr
 
 // Subs, gifts, raids, watch streaks, announcements and the like: a card with a coloured bar like Twitch's own chat. Their name stands out, and anything they
 // wrote with it (a resub message, an announcement) sits underneath with its emotes.
-const EV_ICON = { sub: 'star', resub: 'star', subgift: 'gift', submysterygift: 'gift', giftpaidupgrade: 'gift', anongiftpaidupgrade: 'gift', primepaidupgrade: 'star', standardpayforward: 'gift', communitypayforward: 'gift', raid: 'rocket', bitsbadgetier: 'diamond', charitydonation: 'heart', onetapgiftredeemed: 'gift', viewermilestone: 'trophy', announcement: 'mega', bitsbadgetier: 'coin', onetapgiftredeemed: 'gift', charitydonation: 'heart' };
+const EV_ICON = { sub: 'star', resub: 'star', subgift: 'gift', submysterygift: 'gift', giftpaidupgrade: 'gift', anongiftpaidupgrade: 'gift', primepaidupgrade: 'star', standardpayforward: 'gift', communitypayforward: 'gift', raid: 'rocket', viewermilestone: 'trophy', announcement: 'mega', bitsbadgetier: 'coin', onetapgiftredeemed: 'gift', charitydonation: 'heart' };
 const ANN_COL = { BLUE: '#00b5d8', GREEN: '#00d88c', ORANGE: '#ffb31a', PURPLE: '#9147ff' };
 function eventNotice(c, p, sys) {
   const t = p.tags, id = t['msg-id'] || '', name = t['display-name'] || t.login || '', said = (p.trailing || '').trim();
@@ -1010,14 +1032,14 @@ function eventNotice(c, p, sys) {
   const body = said ? `<div class="ev-said">${bodyHtml(tokens(c, said, t.emotes, false, t.gifs || ''))}</div>` : '';
   const n = el('div', 'notice ev ev-' + (id.replace(/[^a-z]/g, '') || 'other'), `<div class="ev-h">${ico(EV_ICON[id] || 'spark', 15)}<span>${head}</span></div>${body}`);
   if (id === 'announcement') n.style.setProperty('--ev', ANN_COL[t['msg-param-color']] || 'var(--accent)');
-  push(c, n); logLine(c, n.querySelector('.ev-h span').textContent + (said ? ' ' + said : ''));
+  push(c, n); logLine(c, n.querySelector('.ev-h span').textContent + (said ? ' ' + said : ''), { uid: t['user-id'], login: t.login });
 }
 
 // A mention, highlight or watched person: kept in Mentions, with its sound, and counted on the channel's tab when you are not looking at it
 function noteHit(c, m, hit, watched) {
   if (watched) { S.mentions.unshift({ c: c.login, name: m.name, login: m.login, id: m.id, text: m.text, ts: m.ts, kind: 'watch' }); S.mentions.length = Math.min(S.mentions.length, 200); bump('mentions'); play('watch', c.login); flashMe(`${m.name} in ${c.name}`, 'hl'); }
   else if (hit) { S.mentions.unshift({ c: c.login, name: m.name, login: m.login, id: m.id, text: m.text, ts: m.ts, kind: 'hl', color: hit.color }); S.mentions.length = Math.min(S.mentions.length, 200); bump('mentions'); if (hit.snd !== false) play('highlight', c.login); flashMe(`Highlight in ${c.name}`, hit.mention ? 'mention' : 'hl'); }
-  if ((hit || watched) && c.login !== S.active) { c.unreadN = (c.unreadN || 0) + 1; if (!c.unread) { c.unread = true; renderTabs(); } else { const t = document.querySelector(`#tabs .tab[data-login="${c.login}"] .tcount`); if (t) t.textContent = c.unreadN > 99 ? '99+' : c.unreadN; } }
+  if ((hit || watched) && c.login !== S.active) { c.unreadN = (c.unreadN || 0) + 1; if (!c.unread) { c.unread = true; renderTabs(); } else if (dotOn('tabs')) { const t = document.querySelector(`#tabs .tab[data-login="${c.login}"] .tcount`); if (t) t.textContent = c.unreadN > 99 ? '99+' : c.unreadN; } }
 }
 // A message in a chat you don't have open: only checked for your name, your highlight words and people you watch
 function bgHit(c, p) {

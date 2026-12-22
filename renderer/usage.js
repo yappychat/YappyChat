@@ -1,7 +1,7 @@
 'use strict';
 /* Anonymous usage statistics (Settings > Account > "Share anonymous usage statistics", on by default, can be switched off).
    Once a day YappyChat sends the supporter server a short list of settings and feature counts so the app can be improved.
-   Never sent: chat messages, channel names, usernames, notes, tokens. The server stores it against an unreadable code, not a Twitch ID. */
+   Never sent: chat messages, channel names, usernames, notes, tokens. It is stored against a random code made on this PC, which has nothing to do with the Twitch account. */
 (function () {
   const FEATURES = { toggleSearch: 'chatSearch', openNotes: 'notes', openPalette: 'palette', openGlobalSearch: 'globalSearch', openDash: 'dashboard', snapChat: 'snapChat', mvAdd: 'multiStream', openWhisper: 'whisper', pollWin: 'poll', predWin: 'prediction', usersWin: 'community', moreMenu: 'modMenu', openConvo: 'conversation', greetFirst: 'greet', saveLayout: 'layouts', startTour: 'tour', lockNow: 'lock', openSettings: 'settings', openVolume: 'volume', del: 'modAction', ban: 'modAction', warnUser: 'modAction', modUndo: 'undo', summaryWin: 'summary', toggleFocus: 'focus', whisperWin: 'whisperWin', runMacro: 'macro', showWhatsNew: 'whatsNew', brandMenu: 'brandMenu', automod: 'automod', amAct: 'automod', onRefusal: 'sendFail' };
   const count = (f) => { S.settings.usage = S.settings.usage || {}; S.settings.usage[f] = Math.min(9999, (S.settings.usage[f] || 0) + 1); if (f === 'modAction' && !S.settings.firstModAt) saveSettings({ firstModAt: Date.now() }); }; // the first mod action is remembered as yes or no, for the getting-started numbers

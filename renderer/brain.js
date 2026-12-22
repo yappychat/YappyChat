@@ -156,12 +156,39 @@ function watch(c, m) {
 }
 
 /* ---------- Live status, stream title/game and "games played" ---------- */
+// The title and category set on each open channel, live or not (login -> { title, game, at }). Twitch updates these the moment a streamer changes them,
+// while the list of live streams can lag a minute or two, so these win.
+const CHAN_INFO = new Map(), chanAt = new Map(), chanSeen = new Map(); // chanSeen: the stream itself, as of the last hover
+const takeInfo = (r) => ((r.json && r.json.data) || []).forEach((x) => CHAN_INFO.set(x.broadcaster_login, { title: x.title || '', game: x.game_name || '', gameId: x.game_id || '', at: Date.now() }));
+async function pollInfo() { const ids = [...S.chats.values()].map((c) => c.id).filter(Boolean).slice(0, 100); if (!ids.length) return; const r = await helix('channels', { query: ids.map((i) => 'broadcaster_id=' + i).join('&') }); if (ok(r)) takeInfo(r); }
+const withInfo = (login, v) => { const i = CHAN_INFO.get(login); if (v && i && i.title && Date.now() - i.at < 150000) { v.title = i.title; if (i.game) { v.game = i.game; v.gameId = i.gameId; } } return v; };
+// Resting on a channel (its tab, its name in split view, Went live): what it's streaming, asked again each time so a new title shows without opening it
+function chanCard(login) {
+  const c = S.chats.get(login), seen = chanSeen.get(login), v = seen ? seen.v : S.live.get(login), i = CHAN_INFO.get(login) || {}, title = i.title || (v && v.title) || '', game = i.game || (v && v.game) || '', known = v || seen || i.at || S.liveBase;
+  return `<div class="cc-h"><b>${esc((c && c.name) || (v && v.name) || login)}</b>${v ? '<span class="livepill">LIVE</span>' : known ? '<span class="cc-m">Offline</span>' : ''}</div>` +
+    (title ? `<div class="cc-t">${esc(title)}</div>` : known && i.at ? '<div class="cc-m">No title set</div>' : '<div class="cc-m">Checking…</div>') + (game ? `<div class="cc-g">${esc(game)}</div>` : '') +
+    (v ? `<div class="cc-m">${v.viewers != null ? `${plural(v.viewers, 'viewer')}` : ''}${v.started ? ` · live for ${fmtClock(Date.now() - new Date(v.started))}` : ''}</div>` : '');
+}
+async function chanFresh(login) {
+  if (!S.token || Date.now() - (chanAt.get(login) || 0) < 5000) return; chanAt.set(login, Date.now());
+  const c = S.chats.get(login);
+  try {
+    const [s, r] = await Promise.all([helix('streams', { query: { user_login: login }, retry: false }), c && c.id ? helix('channels', { query: { broadcaster_id: c.id }, retry: false }) : null]);
+    if (r && ok(r)) takeInfo(r);
+    if (ok(s)) { const x = ((s.json && s.json.data) || [])[0]; chanSeen.set(login, { v: x ? withInfo(login, liveRow(x)) : null }); if (!c && x) CHAN_INFO.set(login, { title: x.title, game: x.game_name, gameId: x.game_id, at: Date.now() }); }
+    const v = S.live.get(login); if (v) withInfo(login, v); if (login === S.active) renderStats();
+  } catch (e) {}
+  tipRefresh();
+}
+const liveRow = (x) => ({ name: x.user_name, game: x.game_name, gameId: x.game_id, title: x.title, viewers: x.viewer_count, started: x.started_at });
 async function pollLive() {
   if (!S.token || !S.me) return; const now = new Map();
-  const add = (r) => ((r.json && r.json.data) || []).forEach((x) => now.set(x.user_login, { name: x.user_name, game: x.game_name, gameId: x.game_id, title: x.title, viewers: x.viewer_count, started: x.started_at }));
+  const add = (r) => ((r.json && r.json.data) || []).forEach((x) => now.set(x.user_login, liveRow(x)));
   if (S.settings.liveFollowed) { const r = await helix('streams/followed', { query: { user_id: S.me.id, first: '100' } }); if (ok(r)) add(r); }
   const tabs = [...new Set([S.me.login, ...S.chats.keys()])].slice(0, 100);
+  const info = pollInfo().catch(() => {});
   if (tabs.length) { const r = await helix('streams', { query: tabs.map((l) => 'user_login=' + l).join('&') + '&first=100' }); if (ok(r)) add(r); }
+  await info; now.forEach((v, l) => withInfo(l, v)); chanSeen.clear();
   if (S.liveBase) { const fresh = []; now.forEach((v, l) => { if (!S.live.has(l) && l !== S.me.login) fresh.push([l, v]); }); fresh.length > 1 ? onLiveMany(fresh) : fresh.forEach(([l, v]) => onLive(l, v)); }
   if (S.liveBase) { S.ended = S.ended || new Map(); S.live.forEach((v, l) => { if (!now.has(l)) S.ended.set(l, Date.now()); }); now.forEach((v, l) => S.ended && S.ended.delete(l)); }
   S.live = now; S.liveBase = true; try { paintEnded(); } catch (e) {} dashSample(now.get(S.me.login)).catch((e) => dbg('dash ' + e));

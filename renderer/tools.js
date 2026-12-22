@@ -47,7 +47,7 @@ function cmFit(c) { // wide chat panes split left and right, tall ones top and b
 }
 // Drag the edge of the Community pane to make it bigger or smaller (the size is remembered separately for stacked and side-by-side)
 function cmGrip(c, node) {
-  const g = el('div', 'cm-grip', ''); g.dataset.tip = 'Drag to resize. Double-click for half and half.'; node.append(g);
+  const g = el('div', 'cm-grip', ''); g.setAttribute('role', 'separator'); g.setAttribute('aria-orientation', 'vertical'); g.dataset.tip = 'Drag to resize. Double-click for half and half.'; node.append(g);
   const frac = (e) => { const v = c.view, r = v.getBoundingClientRect(), h = v.classList.contains('cm-h'), fl = v.classList.contains('cm-flip'); return Math.max(0.15, Math.min(0.85, h ? (fl ? (r.right - e.clientX) : (e.clientX - r.left)) / r.width : (fl ? (node.getBoundingClientRect().bottom - e.clientY) : (e.clientY - r.top - node.offsetTop)) / r.height)); };
   g.addEventListener('pointerdown', (e) => { c._cmDrag = true; g.setPointerCapture(e.pointerId); document.body.classList.add('resizing-' + (c.view.classList.contains('cm-h') ? 'x' : 'y')); e.preventDefault(); });
   g.addEventListener('pointermove', (e) => { if (c._cmDrag) c.view.style.setProperty('--cmf', String(frac(e))); });
@@ -75,7 +75,7 @@ function openWin(id, title, icon, build, o = {}) {
   const w = { node, body: $('.tw-body', node), timer: 0, build, id, chat: c || null, docked: false };
   if (c) { c.view.insertBefore(node, c.list); c.view.classList.add('cm-open'); cmGrip(c, node); w.ro = new ResizeObserver(() => cmFit(c)); w.ro.observe(c.view); if (c.pcomp) w.ro.observe(c.pcomp); cmFit(c); }
   else { const n = WINS.size; node.style.right = 24 + n * 34 + 'px'; node.style.top = 168 + n * 38 + 'px'; document.body.append(node); }
-  WINS.set(id, w);
+  WINS.set(id, w); nameWatch.observe(w.body, { childList: true, subtree: true });
   node.addEventListener('pointerdown', () => { if (!w.docked && !w.chat) node.style.zIndex = 60 + (WINS.zi = (WINS.zi || 0) + 1); });
   node.querySelector('[data-w=x]').onclick = () => closeWin(id);
   const fb = node.querySelector('[data-w=flip]'); if (fb) fb.onclick = () => { saveSettings({ cmFlip: !S.settings.cmFlip }); WINS.forEach((x) => x.chat && cmFit(x.chat)); };
@@ -113,7 +113,7 @@ function pollWin(c) {
     const bars = (p) => { const t = total(p) || 1, top = Math.max(...p.choices.map((x) => x.votes)); return p.choices.map((x) => `<div class="tw-bar${x.votes === top && top ? ' top' : ''}"><i style="width:${Math.round((x.votes / t) * 100)}%"></i><span>${esc(x.title)}</span><b>${x.votes} · ${Math.round((x.votes / t) * 100)}%</b></div>`).join(''); };
     w.body.innerHTML = chanHead(c) + (denied ? `<div class="tw-note err">${ico('warn', 14)} <span>${esc(apiErr(r))}${r.status === 401 || r.status === 403 ? ' · ' + (isOwner(c) ? 'Log in again to grant the polls permission.' : "Only the channel owner can run polls through apps.") : ''} <a href="#" class="lnk2" data-url="${esc(modViewUrl(c))}">Twitch Mod View</a></span></div>` : '') +
       (act ? `<div class="tw-sec"><b>${esc(act.title)}</b><span class="faint">Live · ends ${tmFmt(act.ended_at ? Date.parse(act.ended_at) : Date.now() + act.duration * 1000)}</span></div>${bars(act)}<div class="btnrow"><button class="btn sm" data-p="end">End now</button><button class="btn sm danger" data-p="cancel">Cancel poll</button></div>` :
-        `<div class="tw-form"><input id="pl-t" placeholder="Question" maxlength="60"><div id="pl-c"></div><div class="btnrow"><button class="btn sm" id="pl-add">${ico('plus', 13)} Choice</button><select id="pl-d">${POLL_LEN.map(([v, l]) => `<option value="${v}" ${v === 120 ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn primary" id="pl-go">Start poll</button></div></div>`) +
+        `<div class="tw-form"><input id="pl-t" placeholder="Question" maxlength="60"><div id="pl-c"></div><div class="btnrow"><button class="btn sm" id="pl-add">${ico('plus', 13)} Choice</button><select id="pl-d" aria-label="How long the poll runs">${POLL_LEN.map(([v, l]) => `<option value="${v}" ${v === 120 ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn primary" id="pl-go">Start poll</button></div></div>`) +
       (recent.length ? `<div class="tw-sec"><b>Recent polls</b></div>` + recent.map((p) => `<div class="tw-rec"><b>${esc(p.title)}</b><span class="faint">${p.status.toLowerCase()} · ${total(p)} votes</span>${bars(p)}</div>`).join('') : '');
     if (act) { w.body.querySelectorAll('[data-p]').forEach((b) => (b.onclick = async () => { const rr = await helix('polls', { method: 'PATCH', body: { broadcaster_id: c.id, id: act.id, status: b.dataset.p === 'end' ? 'TERMINATED' : 'ARCHIVED' } }); if (!ok(rr)) toolErr(rr, c, 'end this poll', true); else pollWin.refresh(w); })); return; }
     const box = $('#pl-c', w.body), row = (v = '') => `<div class="tw-ch"><input maxlength="25" placeholder="Choice" value="${esc(v)}"><button class="ibtn sm" data-tip="Remove">${ico('x', 12)}</button></div>`;
@@ -209,9 +209,9 @@ function usersWin(c) {
   }, { every: 15000, chat: c });
 }
 /* ----- Tool icons beside the chat's search button, and the "more" menu ----- */
-const TOOL_BTNS = [['poll', 'poll', 'Run a poll', 'mod'], ['predict', 'predict', 'Run a prediction', 'mod'], ['roles', 'users', 'Moderators and VIPs', 'owner'], ['banned', 'ban', 'Banned and timed-out users', 'owner'], ['users', 'commchat', 'Community', ''], ['more', 'tools', 'More moderator tools', 'mod']];
+const TOOL_BTNS = [['poll', 'poll', 'Run a poll', 'mod'], ['predict', 'predict', 'Run a prediction', 'mod'], ['roles', 'users', 'Moderators and VIPs', 'owner'], ['banned', 'ban', 'Banned and timed-out users', 'owner'], ['clip', 'clip', 'Make a clip', 'viewer'], ['users', 'commchat', 'Community', ''], ['more', 'tools', 'More moderator tools', 'mod']];
 // Twitch only lets the channel owner start polls and predictions through apps, so for moderators the buttons open Mod View in the browser instead (onTwitchInstead); the wrench is for moderators
-const toolsFor = (c) => TOOL_BTNS.filter((t) => !t[3] || (t[3] === 'owner' ? isOwner(c) : isOwner(c) || isMod(c)));
+const toolsFor = (c) => TOOL_BTNS.filter((t) => !t[3] || (t[3] === 'viewer' ? !modHere(c) && S.live.has(c.login) /* moderators have it under More */ : !S.settings.notMod && (t[3] === 'owner' ? isOwner(c) : isOwner(c) || isMod(c))));
 const toolBtns = (c) => toolsFor(c).map(([k, i, t]) => `<button class="ptool" data-pa="tool:${k}" data-tip="${t}" aria-label="${t}">${ico(i, 14)}</button>`).join('') + '<i class="psep"></i>';
 function refreshTools(c) {
   const box = c.view && c.view.querySelector('.pbtns'); if (!box) return; const key = toolsFor(c).map((t) => t[0]).join(); if (c._tk === key) return; c._tk = key;
@@ -219,7 +219,7 @@ function refreshTools(c) {
 }
 function openTool(c, k, anchor) {
   if (!c) return noChan();
-  if (k === 'poll') return pollWin(c); if (k === 'predict') return predWin(c); if (k === 'users') return usersWin(c); if (k === 'more') return moreMenu(c, anchor); if (k === 'roles' || k === 'banned') return moreTool(c, k);
+  if (k === 'poll') return pollWin(c); if (k === 'predict') return predWin(c); if (k === 'users') return usersWin(c); if (k === 'more') return moreMenu(c, anchor); if (k === 'roles' || k === 'banned' || k === 'clip') return moreTool(c, k);
 }
 // Tools that can sit on the activity rail (the + at the bottom of it). A third value of 'owner' means only the channel owner can use it.
 const RAIL_MODTOOLS = new Set(['filters']); /* these sit with the moderation tabs on the rail */
@@ -240,7 +240,7 @@ function railTool(k) {
 }
 function openRailAdd(anchor) {
   const have = new Set(S.settings.railTools || []), c = cur();
-  const hid = new Set(S.settings.sideHide || []), tabs = SIDE_TABS.filter((x) => !(S.settings.notMod && MOD_TABS.has(x[0])));
+  const hid = new Set(S.settings.sideHide || []), tabs = SIDE_TABS.filter((x) => !(noModAny() && MOD_TABS.has(x[0])));
   const n = el('div', 'stack moremenu railadd', `<h3>${ico('plus', 16)} On the rail</h3><div class="sl" style="margin:2px 2px 0">Tabs</div>` + tabs.map(([k, l, i]) => `<button class="btn macroi${hid.has(k) ? '' : ' on'}" data-tab="${k}"><b>${ico(hid.has(k) ? i : 'check', 14)} ${l}</b></button>`).join('') + `<div class="sl" style="margin:8px 2px 0">Tools</div>` + RAIL_TOOLS.filter((x) => !x[3] || (c && isOwner(c))).map(([k, i, t]) => `<button class="btn macroi${have.has(k) ? ' on' : ''}" data-k="${k}"><b>${ico(have.has(k) ? 'check' : i, 14)} ${t}</b></button>`).join(''));
   popover(n, anchor, { toggle: true, sticky: true, drag: true, side: 'left', reanchor: () => document.querySelector('.srail .rplus') });
   n.onclick = (e) => {
@@ -346,12 +346,13 @@ async function openEditInfo(c) {
     if (gi.value.trim() && gi.value.trim() !== game) return err('Pick a category from the list.'); if (gameId) body.game_id = gameId;
     const r = await helix('channels', { method: 'PATCH', query: { broadcaster_id: c.id }, body });
     if (!ok(r)) return toolErr(r, c, 'change the title or game', true);
-    closeModal(); const v = S.live.get(c.login); if (v) { v.title = body.title; if (body.game_id) { v.game = game; v.gameId = gameId; } } logAct(c, 'mode', `You changed the stream info${body.game_id ? ' (' + game + ')' : ''}`); renderStats(); toast('Stream info updated', { ms: 2500 });
+    closeModal(); CHAN_INFO.set(c.login, { ...(CHAN_INFO.get(c.login) || {}), title: body.title, ...(body.game_id ? { game, gameId } : {}), at: Date.now() }); const v = S.live.get(c.login); if (v) { v.title = body.title; if (body.game_id) { v.game = game; v.gameId = gameId; } } logAct(c, 'mode', `You changed the stream info${body.game_id ? ' (' + game + ')' : ''}`); renderStats(); toast('Stream info updated', { ms: 2500 });
   });
 }
 /* ===== Conversations: the replies between two chatters ===== */
 const pairKey = (a, b) => [a, b].sort().join('|');
 function noteConvo(c, m) {
+  if (Opt.chan(c) || Opt.person(m.uid, m.login)) return;
   if (!c.chatlog) c.chatlog = []; c.chatlog.push({ ts: m.ts, login: m.login, name: m.name, text: m.text, id: m.id, hist: !!m.hist }); if (c.chatlog.length > 2000) c.chatlog.splice(0, 400);
   const others = []; if (m.reply && m.reply.login && m.reply.login !== m.login) others.push(m.reply.login);
   (m.text.match(/(?:^|\s)@([a-z0-9_]{3,25})/gi) || []).forEach((x) => { const l = x.trim().slice(1).toLowerCase(); if (l !== m.login && !others.includes(l)) others.push(l); });

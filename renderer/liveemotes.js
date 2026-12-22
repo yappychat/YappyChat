@@ -22,15 +22,16 @@ function stvOpen() {
   ws.onclose = () => { if (LE.stv !== ws) return; LE.stv = null; LE.stvSubs.clear(); leRetry('stv', stvOpen); };
   ws.onerror = () => {};
 }
+const leEm = (v, extra) => { const o = (v.data && v.data.owner) || {}; return { ...stvEm(v), ...extra, by: o.display_name || o.username || extra.by || '' }; };
 function stvEvent(type, b) {
   if (type === 'user.update') { const c = leChat((x) => x.stvUser && x.stvUser === b.id); if (c) ensureAssets(c, true); return; } // e.g. the streamer switched to another emote set
   if (type !== 'emote_set.update') return;
   const c = leChat((x) => x.stvSet && x.stvSet === b.id); if (!c) return;
   const who = (b.actor && (b.actor.display_name || b.actor.username)) || '';
   const by = (verb, what) => leSay(c, `${who ? who + ' ' + verb : verb.charAt(0).toUpperCase() + verb.slice(1)} the 7TV emote ${what}.`);
-  (b.pushed || []).forEach((x) => { if (x.key !== 'emotes' || !x.value) return; c.emotes.set(x.value.name, stvEm(x.value)); by('added', x.value.name); });
+  (b.pushed || []).forEach((x) => { if (x.key !== 'emotes' || !x.value) return; c.emotes.set(x.value.name, leEm(x.value, { addName: who, addAt: Date.now() })); by('added', x.value.name); });
   (b.pulled || []).forEach((x) => { if (x.key !== 'emotes' || !x.old_value) return; const n = leDrop(c, '7tv', x.old_value.id, x.old_value.name); by('removed', n); leRefetch(c); });
-  (b.updated || []).forEach((x) => { if (x.key !== 'emotes' || !x.value) return; const o = x.old_value || {}; leDrop(c, '7tv', o.id || x.value.id, o.name); c.emotes.set(x.value.name, stvEm(x.value)); if (o.name && o.name !== x.value.name) by('renamed', `${o.name} to ${x.value.name}`); leRefetch(c); });
+  (b.updated || []).forEach((x) => { if (x.key !== 'emotes' || !x.value) return; const o = x.old_value || {}, had = [...c.emotes.values()].find((v) => v.src === '7tv' && v.id === (o.id || x.value.id)) || {}; leDrop(c, '7tv', o.id || x.value.id, o.name); c.emotes.set(x.value.name, leEm(x.value, { by: had.by, addBy: had.addBy, addName: had.addName, addAt: had.addAt })); if (o.name && o.name !== x.value.name) by('renamed', `${o.name} to ${x.value.name}`); leRefetch(c); });
   if (c.onAssets) c.onAssets();
 }
 

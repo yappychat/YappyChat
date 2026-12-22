@@ -58,7 +58,7 @@ function spamFold(c, m, special) {
   let x = r.node.querySelector('.xn'); if (!x) { x = el('button', 'xn'); r.node.querySelector('.line').append(x); }
   x.textContent = '×' + n; x.dataset.tip = `Sent ${n} times by ${people} ${people === 1 ? 'person' : 'people'} in the last few seconds. Click to see who, or act on all of them`;
   x.classList.remove('bump'); requestAnimationFrame(() => x.classList.add('bump')); // restarted on the next frame: no forced layout per copy
-  logLine(c, `${m.name}: ${m.text}`); try { watch(c, m); } catch (e) {} // Yappy still counts the copies for his spam suggestions
+  logLine(c, `${m.name}: ${m.text}`, m); try { watch(c, m); } catch (e) {} // Yappy still counts the copies for his spam suggestions
   return true;
 }
 function spamNote(c, m, node) {

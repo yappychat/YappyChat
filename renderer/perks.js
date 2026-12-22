@@ -195,12 +195,22 @@
     const [pq, hash] = pathAndQuery.split('#'); cg.openExternal(API_URL + pq + '#' + [frag, hash].filter(Boolean).join('&'));
   }
 
-  // Once a day (unless switched off in Settings > Account): "this person opened YappyChat", with the version and the anonymous usage statistics from usage.js. The server keeps them against a salted hash of the Twitch id.
+  // Once a day (unless switched off in Settings > Account): "this person opened YappyChat", with the version and the anonymous usage statistics from usage.js. The server keeps them against a random code made on this PC, so it can't tell whose they are.
+  let pingTry = 0;
   async function ping() {
     const today = new Date().toISOString().slice(0, 10);
     if (S.token && S.settings.installedAt && !S.settings.signedInAt) saveSettings({ signedInAt: Date.now() }); // the first time a new install is signed in
-    if (!apiOn() || !S.token || S.settings.sharePing === false || S.settings.lastPing === today) return;
-    try { const v = await cg.version(), r = await cg.http({ url: API_URL + '/api/ping', method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ v, s: window.Usage ? Usage.snapshot() : undefined, u: window.Usage ? Usage.take() : undefined }) }); if (r.status === 200) { saveSettings({ lastPing: today }); if (window.Usage) Usage.clear(); } } catch (x) {}
+    const post = (b, tok) => cg.http({ url: API_URL + '/api/ping', method: 'POST', headers: { 'Content-Type': 'application/json', ...(tok ? { Authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify(b) });
+    if (S.settings.sharePing === false) { // switched off: what was sent under this install's code is deleted, and the code is thrown away
+      const id = S.settings.shareId; if (id && apiOn()) try { const r = await post({ id, off: true }); if (r.status === 200) saveSettings({ shareId: '', lastPing: '' }); } catch (x) {} return;
+    }
+    if (!apiOn() || !S.token || S.settings.lastPing === today || Date.now() - pingTry < 30 * 60000) return;
+    pingTry = Date.now(); // asked again every few minutes, so an app left open for days (in the tray, say) still counts each day; a failed try waits half an hour
+    // A random code made on this PC, not from the Twitch account, and sent without the login. Versions before 1.0.2 sent the login and the server kept a code made from the
+    // Twitch ID: the first time, the login goes along once more so the server can move that record to the random code and delete the old one.
+    const first = !S.settings.shareId; if (first) saveSettings({ shareId: [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join(''), shareMove: S.settings.lastPing ? 1 : 0 });
+    const move = !!S.settings.shareMove;
+    try { const v = await cg.version(), r = await post({ id: S.settings.shareId, v, s: window.Usage ? Usage.snapshot() : undefined, u: window.Usage ? Usage.take() : undefined }, move ? S.token : ''); if (r.status === 200) { saveSettings({ lastPing: today, shareMove: 0 }); if (window.Usage) Usage.clear(); } } catch (x) {}
   }
   // A new install's first launch, before anyone signs in: the server adds one to today's total and keeps nothing else (no id, no address). Once per install.
   async function hello() {

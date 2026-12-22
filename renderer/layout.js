@@ -23,9 +23,11 @@ async function addChannel(raw, select = true) {
     const gap = c.list.scrollHeight - c.list.scrollTop - c.list.clientHeight, now = Date.now(), byUser = c.uDrag || now - (c.uScroll || 0) < 500 || now - (S.uiAt || 0) < 700;
     if (c.stick && gap >= 40 && !byUser) { stickScroll(c); return; }
     c.stick = gap < 40; c.list.classList.toggle('up', !c.stick); if (c.stick) mentionPillCheck(c); if (c.stick && !c.hover) { if (c.heldNodes) { flushHeld(c); stickScroll(c); } c.held = 0; c.resume.classList.add('hidden'); } else if (!c.stick) { c.resume.textContent = c.held ? `Paused · ${c.held} new` : 'Jump to latest'; c.resume.classList.remove('hidden'); } };
-  c.list.onmouseenter = () => { c.hover = true; }; c.list.onmouseleave = () => { c.hover = false; flushHeld(c); if (c.stick) { c.list.scrollTop = c.list.scrollHeight; } c.held = 0; if (c.stick) c.resume.classList.add('hidden'); };
-  c.resume.onclick = () => { c.stick = true; c.list.classList.remove('up'); flushHeld(c); c.held = 0; c.list.scrollTop = c.list.scrollHeight; c.resume.classList.add('hidden'); };
+  c.list.onmouseenter = () => { c.hover = true; }; c.list.onmouseleave = () => { c.hover = false; flushHeld(c); if (c.stick) { toEnd(c.list); } c.held = 0; if (c.stick) c.resume.classList.add('hidden'); };
+  c.resume.onclick = () => { c.stick = true; c.list.classList.remove('up'); flushHeld(c); c.held = 0; toEnd(c.list); c.resume.classList.add('hidden'); };
   c.list.onclick = (e) => onListClick(c, e);
+  // A chat that changes size (window, split view, a header line that wraps) stays on its newest line in the same frame, instead of jumping there with the next message
+  if (window.ResizeObserver) { c.ro = new ResizeObserver(() => { if (c.stick && c.shown) toEnd(c.list); }); c.ro.observe(c.list); }
   c.sbar.querySelector('input').oninput = (e) => { c.search = e.target.value.trim().toLowerCase(); runSearch(c); };
   c.sbar.querySelector('input').onkeydown = (e) => { if (e.key === 'Escape') toggleSearch(c); };
   c.view.onmousedown = () => { if (S.settings.split && S.active !== c.login) setActive(c.login); };
@@ -40,7 +42,8 @@ async function addChannel(raw, select = true) {
 function closeChannel(login) {
   const c = S.chats.get(login); if (!c) return;
   if (S.ws && S.ws.readyState === 1) S.ws.send('PART #' + login);
-  try { closeWin('users:' + login); } catch (e) {} S.closed = [login, ...(S.closed || []).filter((x) => x !== login)].slice(0, 10); c.view.remove(); S.chats.delete(login); saveSettings({ tabs: [...S.chats.keys()], splitSet: (S.settings.splitSet || []).filter((x) => x !== login) });
+  try { closeWin('users:' + login); } catch (e) {} S.closed = [login, ...(S.closed || []).filter((x) => x !== login)].slice(0, 10); if (c.ro) c.ro.disconnect(); c.view.remove(); S.chats.delete(login); saveSettings({ tabs: [...S.chats.keys()], splitSet: (S.settings.splitSet || []).filter((x) => x !== login) });
+  renderSideSoon(); // the moderation tabs go when the last chat you moderate closes
   if (S.active === login) { S.active = null; const n = S.chats.keys().next().value; if (n) return setActive(n); }
   render();
 }
@@ -49,7 +52,7 @@ function setActive(login) {
   if (S.active && S.active !== login) { try { markLeft(S.chats.get(S.active)); } catch (e) {} }
   const back = S.active !== login; S.active = login; const c = cur(); if (c && back) { try { showNewLine(c); } catch (e) {} } if (c) { c.unread = false; c.unreadN = 0; ensureInSplit(login); ensureAssets(c); saveSettings({ lastActive: login }); setTimeout(() => pollPins(c), 1200); }
   if (S.pop && S.pop.node.classList.contains('epick')) { closePop(); openPicker(); }
-  applySplit(); render(); if (['unbans', 'automod', 'modact', 'users', 'suspicious'].some(sideShows) || (S.settings.railTools || []).length) renderSide(); if (c) { inp().focus(); if (c.stick) c.list.scrollTop = c.list.scrollHeight; }
+  applySplit(); render(); if (['unbans', 'automod', 'modact', 'users', 'suspicious'].some(sideShows) || (S.settings.railTools || []).length) renderSide(); if (c) { inp().focus(); if (c.stick) toEnd(c.list); }
   if (S.replyTo && S.replyTo.c !== login) setReply(c, null);
 }
 // What the chat's modes mean for you, in a few words (nothing when you're the streamer, a moderator or a VIP, who aren't limited by them)
@@ -102,7 +105,7 @@ const gameUrl = (g) => 'https://www.twitch.tv/directory/category/' + encodeURICo
 function renderStats() {
   S.chats.forEach((x) => refreshTools(x));
   const c = cur(), bar = $('#statsbar'); if (!c) return bar.classList.add('hidden');
-  const m = c.modes, chips = [], live = S.live.get(c.login), nm = !!S.settings.notMod, pen = !nm && isOwner(c) ? `<button id="editInfo" class="ibtn sm pen" data-tip="Edit the title and game" aria-label="Edit title and game">${ico('pencil', 13)}</button>` : '';
+  const m = c.modes, chips = [], live = S.live.get(c.login), off = CHAN_INFO.get(c.login) || {}, nm = !!S.settings.notMod, vh = !modHere(c), pen = !nm && isOwner(c) ? `<button id="editInfo" class="ibtn sm pen" data-tip="Edit the title and game" aria-label="Edit title and game">${ico('pencil', 13)}</button>` : '';
   // Each mode says what it means when you point at it (the streamer, moderators and VIPs aren't limited by any of them)
   const fo = m['followers-only'] !== undefined && +m['followers-only'] >= 0 ? +m['followers-only'] : -1, free = ' The streamer, moderators and VIPs are not limited.';
   if (+m.slow > 0) chips.push(['Slow ' + fmtDur(+m.slow), `Slow mode: everyone else can send one message every ${fmtDurLong(+m.slow)}.` + free]);
@@ -112,11 +115,11 @@ function renderStats() {
   if (m.r9k === '1') chips.push(['Unique chat', 'Twitch blocks a message if someone has just sent the same thing.' + free]);
   if (c.shield) chips.push(['Shield Mode', "Shield Mode is on: the moderators' stricter settings for raids and harassment apply."]);
   const HEAD = ['viewers', 'live'], stat1 = (k, l) => `<span class="stat"${k === 'games' && c.games.length ? ` data-tip="${esc(c.games.map((g) => g.game).join(' → '))}"` : STAT_TIP[k] ? ` data-tip="${STAT_TIP[k]}"` : ''}>${esc(l)} <b data-st="${k}">${statVal(c, k)}</b></span>`;
-  const hstats = STAT_DEFS.filter(([k, , d]) => HEAD.includes(k) && statOn(k, d)).map(([k, l]) => stat1(k, l)).join('');
-  const stats = nm ? '' : STAT_DEFS.filter(([k, , d]) => !HEAD.includes(k) && statOn(k, d)).map(([k, l]) => `<span class="stat"${k === 'games' && c.games.length ? ` data-tip="${esc(c.games.map((g) => g.game).join(' → '))}"` : STAT_TIP[k] ? ` data-tip="${STAT_TIP[k]}"` : ''}>${esc(l)} <b data-st="${k}">${statVal(c, k)}</b></span>`).join('');
+  const hstats = !live && S.liveBase ? '' : STAT_DEFS.filter(([k, , d]) => HEAD.includes(k) && statOn(k, d)).map(([k, l]) => stat1(k, l)).join('');
+  const stats = vh ? '' : /* the session counters are about moderating */ STAT_DEFS.filter(([k, , d]) => !HEAD.includes(k) && statOn(k, d)).map(([k, l]) => `<span class="stat"${k === 'games' && c.games.length ? ` data-tip="${esc(c.games.map((g) => g.game).join(' → '))}"` : STAT_TIP[k] ? ` data-tip="${STAT_TIP[k]}"` : ''}>${esc(l)} <b data-st="${k}">${statVal(c, k)}</b></span>`).join('');
   bar.classList.remove('hidden'); const cc = chanColor(c.login); if (cc) bar.style.setProperty('--cc', cc); else bar.style.removeProperty('--cc'); bar.classList.toggle('hascc', !!cc);
   bar.innerHTML = `<div class="srows"><div class="srow1"><div class="chan"><img${cc ? ' class="ring"' : ''} src="${esc(c.avatar)}" alt=""><span class="conndot"></span><b data-tip="Open ${esc(c.name)} on Twitch">${esc(c.name)}</b>${withHtml(c)}${live ? '<span class="livepill" data-tip="Live now">LIVE</span>' : ''}</div>` +
-    (live ? `<div class="smeta"><span class="stitle" data-tip="${esc(live.title || '')}${live.title ? '. ' : ''}Click to open the channel on Twitch">${esc(live.title || '')}</span>${live.game ? ` <i class="dot">·</i> <a href="#" class="gamelink" data-url="${esc(gameUrl(live.game))}" data-tip="Browse ${esc(live.game)} on Twitch">${esc(live.game)}</a>` : ''}${pen}</div>` : `<div class="smeta faint">Offline${pen}</div>`) +
+    (live ? `<div class="smeta"><span class="stitle" data-tip="${esc(live.title || '')}${live.title ? '. ' : ''}Click to open the channel on Twitch">${esc(live.title || '')}</span>${live.game ? ` <i class="dot">·</i> <a href="#" class="gamelink" data-url="${esc(gameUrl(live.game))}" data-tip="Browse ${esc(live.game)} on Twitch">${esc(live.game)}</a>` : ''}${pen}</div>` : `<div class="smeta faint"><span class="soff">Offline</span>${off.title ? `<span class="stitle" data-tip="${esc(off.title)}">${esc(off.title)}</span>` : ''}${off.game ? ` <i class="dot">·</i> <span class="sgame">${esc(off.game)}</span>` : ''}${pen}</div>`) +
     `</div>` +
     (hstats || stats ? `<div class="srow2">${hstats ? `<div class="hstats">${hstats}</div>` : ''}${stats ? `<span class="lbl">This session</span><button id="sessTog" class="ibtn sm sessTog${S.settings.sessHide ? ' closed' : ''}" data-tip="${S.settings.sessHide ? 'Show the session counters' : 'Hide the session counters'}" aria-label="Toggle session counters">${ico('chev', 14)}</button>${S.settings.sessHide ? '' : stats}` : ''}</div>` : '') + '</div>' +
     (chips.length ? `<div class="chips">${chips.map(([x, tip]) => `<span class="chip" data-tip="${esc(tip)}">${esc(x)}</span>`).join('')}</div>` : '') + // beside the buttons, centred in the bar; several wrap onto a second line
@@ -124,9 +127,14 @@ function renderStats() {
   const st = $('#sessTog'); if (st) st.onclick = () => { saveSettings({ sessHide: !S.settings.sessHide }); renderStats(); };
   if ($('#guardBtn')) $('#guardBtn').onclick = (e) => openGuard(c, e.currentTarget); if ($('#remindBtn')) $('#remindBtn').onclick = (e) => openRemind(c, e.currentTarget); if ($('#notesBtn')) $('#notesBtn').onclick = (e) => openNotes(c, e.currentTarget); if ($('#editInfo')) $('#editInfo').onclick = () => openEditInfo(c);
   try { connPaint(); } catch (e) {}
+  barKey = [c.login, chips.length, !!live, !!S.settings.sessHide, stats.length > 0].join(); steadyBar();
 }
+// At some window widths a counter gaining a digit pushed the bar onto a second line and back again, moving the chat each time. It now keeps the taller size until something real changes.
+let barKey = '', barWas = '';
+function steadyBar() { const b = $('#statsbar'), k = barKey + innerWidth + b.offsetWidth; if (k !== barWas) { barWas = k; b.style.minHeight = ''; } const h = b.offsetHeight; if (h > (parseFloat(b.style.minHeight) || 0)) b.style.minHeight = h + 'px'; }
+addEventListener('resize', () => requestAnimationFrame(steadyBar));
 let softT = 0;
-function softStats() { if (softT) return; softT = setTimeout(() => { softT = 0; const c = cur(); if (!c) return; document.querySelectorAll('#statsbar [data-st]').forEach((n) => { n.textContent = statVal(c, n.dataset.st); }); }, 900); }
+function softStats() { if (softT) return; softT = setTimeout(() => { softT = 0; const c = cur(); if (!c) return; document.querySelectorAll('#statsbar [data-st]').forEach((n) => { n.textContent = statVal(c, n.dataset.st); }); steadyBar(); }, 900); }
 $('#statsbar').addEventListener('click', (e) => { const g = e.target.closest('.gamelink'); if (g) { e.preventDefault(); openLink(g.dataset.url); return; } const t = e.target.closest('.stitle, .chan > b, .srow2 .hstats'); const c = cur(); if (t && c) openLink('https://www.twitch.tv/' + c.login); });
 
 /* ---------- Tabs ---------- */
@@ -140,14 +148,14 @@ function syncTabSort() { const b = $('#tabSort'); if (!b) return; const live = S
 function renderTabs() {
   const box = $('#tabs'); box.innerHTML = ''; syncTabSort();
   tabOrder().forEach((c) => {
-    const col = chanColor(c.login), pl = platsOf(c), t = el('button', 'tab' + (c.login === S.active ? ' on' : '') + (c.unread ? ' unread' : '') + (((S.settings.chanStyle || {})[c.login] || {}).mute ? ' muted' : '') + (col ? ' hascc' : '') + (isFav(c.login) ? ' fav' : ''), `<span class="plat" data-tip="${esc(pl.map((p) => PLATFORMS[p][0]).join(' + '))}">${pl.map((p) => `<i style="background:${PLATFORMS[p][1]}"></i>`).join('')}</span>${S.live.has(c.login) ? '<span class="live" data-tip="Live now"></span>' : ''}<span class="tn">${esc(c.name)}</span>${isFav(c.login) ? '<span class="tfav" data-tip="Favourite">★</span>' : ''}<span class="tcount" aria-label="New mentions">${c.unreadN > 99 ? '99+' : c.unreadN || ''}</span><span class="x" data-tip="Close channel">×</span>`);
-    if (col) t.style.setProperty('--cc', col); t.draggable = true; t.dataset.login = c.login;
+    const col = chanColor(c.login), pl = platsOf(c), t = el('button', 'tab' + (c.login === S.active ? ' on' : '') + (c.unread && dotOn('tabs') ? ' unread' : '') + (((S.settings.chanStyle || {})[c.login] || {}).mute ? ' muted' : '') + (col ? ' hascc' : '') + (isFav(c.login) ? ' fav' : ''), `<span class="plat">${pl.map((p) => `<i style="background:${PLATFORMS[p][1]}"></i>`).join('')}</span>${S.live.has(c.login) && dotOn('tablive') ? '<span class="live" aria-label="Live"></span>' : ''}<span class="tn">${esc(c.name)}</span>${isFav(c.login) ? '<span class="tfav" data-tip="Favourite">★</span>' : ''}<span class="tcount" aria-label="New mentions">${dotOn('tabs') ? (c.unreadN > 99 ? '99+' : c.unreadN || '') : ''}</span><span class="x" data-tip="Close channel">×</span>`);
+    if (col) t.style.setProperty('--cc', col); t.draggable = true; t.dataset.login = c.login; t.dataset.chcard = c.login;
     t.onclick = (e) => (e.target.classList.contains('x') ? closeChannel(c.login) : setActive(c.login));
     t.onmousedown = (e) => { if (e.button === 1) e.preventDefault(); }; t.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeChannel(c.login); } }; // middle-click closes a tab
     box.append(t);
   });
   const on = box.querySelector('.tab.on'); if (on && S._tabSeen !== S.active) { S._tabSeen = S.active; on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } // only when you switch tabs, not on every unread mark
-  S.chats.forEach((c) => { const pn = c.view.querySelector('.pn'); if (pn) pn.innerHTML = esc(c.name) + (S.live.has(c.login) ? '<span class="live" data-tip="Live now"></span>' : '') + withHtml(c); }); // live dot in split-view pane headers too
+  S.chats.forEach((c) => { const pn = c.view.querySelector('.pn'); if (pn) { pn.dataset.chcard = c.login; pn.innerHTML = esc(c.name) + (S.live.has(c.login) ? '<span class="live" aria-label="Live"></span>' : '') + withHtml(c); } }); // live dot in split-view pane headers too
   updateTabArrows();
 }
 // Arrow buttons appear when there are more tabs than fit
@@ -157,7 +165,7 @@ $('#tabSort').onclick = () => { const live = S.settings.tabSort !== 'live'; save
 // The list of channels whose tabs are scrolled out of view: click one to go to it
 $('#tabMore').onclick = (e) => {
   const box = $('#tabs'), br = box.getBoundingClientRect(), off = [...box.querySelectorAll('.tab')].filter((t) => { const r = t.getBoundingClientRect(); return r.left < br.left - 1 || r.right > br.right + 1; }).map((t) => S.chats.get(t.dataset.login)).filter(Boolean);
-  const n = el('div', 'stack tabmore', `<h3>Not in view</h3>${off.length ? off.map((c) => { const col = chanColor(c.login); return `<button class="tm-i" data-l="${esc(c.login)}"${col ? ` style="--cc:${esc(col)}"` : ''}><span class="tm-n">${esc(c.name)}</span>${S.live.has(c.login) ? '<span class="live" aria-label="Live"></span>' : ''}${c.unread ? '<span class="tm-u">new</span>' : ''}</button>`; }).join('') : '<div class="faint">Every channel is in view.</div>'}`);
+  const n = el('div', 'stack tabmore', `<h3>Not in view</h3>${off.length ? off.map((c) => { const col = chanColor(c.login); return `<button class="tm-i" data-l="${esc(c.login)}" data-chcard="${esc(c.login)}"${col ? ` style="--cc:${esc(col)}"` : ''}><span class="tm-n">${esc(c.name)}</span>${S.live.has(c.login) ? '<span class="live" aria-label="Live"></span>' : ''}${c.unread ? '<span class="tm-u">new</span>' : ''}</button>`; }).join('') : '<div class="faint">Every channel is in view.</div>'}`);
   n.querySelectorAll('.tm-i').forEach((b) => (b.onclick = () => { closePop(); setActive(b.dataset.l); }));
   popover(n, e.currentTarget, { toggle: true });
 };
@@ -209,11 +217,11 @@ function applySplit() {
   S.chats.forEach((x) => {
     const idx = set.indexOf(x.login), show = sp ? idx >= 0 : x.login === S.active;
     x.shown = show; x.view.classList.toggle('hidden', !show); x.view.classList.toggle('focus', sp && x.login === S.active);
-    if (plan && idx >= 0) { const ce = plan.cells[idx]; x.view.style.order = idx; x.view.dataset.col = ce.c - 1; x.view.dataset.last = ce.c + ce.cs - 1 >= cols ? '1' : ''; x.view.style.gridColumn = `${ce.c} / span ${ce.cs}`; x.view.style.gridRow = `${ce.r} / span ${ce.rs}`; x.view.classList.toggle('big', idx === 0 && /^feat/.test(S.settings.splitLayout)); if (show && x.stick) x.list.scrollTop = x.list.scrollHeight; return; }
+    if (plan && idx >= 0) { const ce = plan.cells[idx]; x.view.style.order = idx; x.view.dataset.col = ce.c - 1; x.view.dataset.last = ce.c + ce.cs - 1 >= cols ? '1' : ''; x.view.style.gridColumn = `${ce.c} / span ${ce.cs}`; x.view.style.gridRow = `${ce.r} / span ${ce.rs}`; x.view.classList.toggle('big', idx === 0 && /^feat/.test(S.settings.splitLayout)); if (show && x.stick) toEnd(x.list); return; }
     x.view.classList.remove('big');
     const tail = idx >= 0 && odd && idx === n - 1 && cols > 1;
     x.view.style.order = idx >= 0 ? idx : 99; x.view.dataset.col = idx >= 0 ? idx % cols : 0; x.view.dataset.last = idx >= 0 && (tail || idx % cols === cols - 1) ? '1' : ''; x.view.style.gridColumn = tail ? 'span ' + (cols - odd + 1) : ''; x.view.style.gridRow = '';
-    if (show && x.stick) x.list.scrollTop = x.list.scrollHeight;
+    if (show && x.stick) toEnd(x.list);
   });
   box.dataset.n = n; setTimeout(placePip, 0);
 }
@@ -589,7 +597,7 @@ async function quickOpen(name, stream) {
 // New here: after the first chat is open (not before), offer the tour once
 function offerTour() {
   if (S.settings.tourDone || S.settings.tourOffered) return; saveSettings({ tourOffered: true });
-  setTimeout(() => toast('New here? A one-minute tour shows the main parts of YappyChat.', { ms: 20000, action: { label: 'Take the tour', fn: () => (S.settings.useAs ? askHlSuggest(startTour) : askUseAs(startTour)) } }), 1500);
+  setTimeout(() => toast('New here? Five quick steps show you around.', { ms: 60000, action: { label: 'Show me', fn: () => (S.settings.useAs ? startTour() : askUseAs(startTour)) } }), 1500);
 }
 $('#qsForm').onsubmit = (e) => { e.preventDefault(); quickOpen($('#qsIn').value, $('#qsStream').checked); };
 // Followed channels that are live right now, one click each (looked up when the empty screen shows, at most once a minute)

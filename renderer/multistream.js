@@ -119,7 +119,7 @@ function mvLayout(chats) {
   });
   S.chats.forEach((x) => {
     const idx = chats.indexOf(x.login), show = idx >= 0; x.shown = show; x.view.classList.toggle('hidden', !show); x.view.classList.toggle('focus', !!S.settings.split && x.login === S.active);
-    if (show) { const c = pl.chats[idx]; x.view.style.gridColumn = `${c.c} / span ${c.span}`; x.view.style.gridRow = c.rspan > 1 ? `${c.r + rowShift} / span ${c.rspan}` : String(c.r + rowShift); x.view.style.order = 10 + idx; x.view.dataset.col = 0; x.view.dataset.last = '1'; if (x.stick) x.list.scrollTop = x.list.scrollHeight; }
+    if (show) { const c = pl.chats[idx]; x.view.style.gridColumn = `${c.c} / span ${c.span}`; x.view.style.gridRow = c.rspan > 1 ? `${c.r + rowShift} / span ${c.rspan}` : String(c.r + rowShift); x.view.style.order = 10 + idx; x.view.dataset.col = 0; x.view.dataset.last = '1'; if (x.stick) toEnd(x.list); }
   });
   box.dataset.n = chats.length; S.mvKey = mvKey(); mvColGrip(small); mvAfter();
 }

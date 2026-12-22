@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('cg', {
   onUpdate: (cb) => ipcRenderer.on('update', (e, d) => cb(d)),
   http: (o) => ipcRenderer.invoke('http', o),
   log: (channel, line) => { let l = logBuf.get(channel); if (!l) logBuf.set(channel, (l = [])); l.push(line); if (!logT) logT = setTimeout(flushLog, 2000); },
+  optoutSet: (list) => { flushLog(); return ipcRenderer.invoke('optout:set', list); }, // lines still waiting are written first, so they are cleaned too
   searchLogs: (q) => ipcRenderer.invoke('logs:search', q),
   userLogs: (channel, names) => ipcRenderer.invoke('logs:user', channel, names),
   namesSeen: (list) => ipcRenderer.invoke('names:seen', list),

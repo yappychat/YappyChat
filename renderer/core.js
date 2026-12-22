@@ -105,26 +105,32 @@ const sw = (id, on) => `<label class="sw"><input type="checkbox" id="${id}" ${on
 
 /* ---------- Tooltips for icon buttons (one floating element, so nothing clips it) ---------- */
 (function () {
-  let tip, t = 0;
-  const hide = () => { clearTimeout(t); if (tip) tip.classList.remove('on'); };
-  document.addEventListener('mouseover', (e) => {
-    const n = e.target.closest && e.target.closest('[data-tip],img.emote[data-em]'); if (!n) return hide();
-    clearTimeout(t); t = setTimeout(() => {
+  let tip, t = 0, on = null, clicked = '';
+  const hide = () => { clearTimeout(t); on = null; if (tip) tip.classList.remove('on'); };
+  const draw = (n) => {
       if (!tip) { tip = el('div', 'tip'); document.body.append(tip); }
-      const card = n.dataset.em != null && n.dataset.tip == null && typeof emoteCard === 'function'; // an emote in chat: a bigger picture, where it's from and who made it
-      tip.classList.toggle('emc', card); if (card) tip.innerHTML = emoteCard(n); else tip.textContent = n.dataset.tip; tip.classList.add('on');
+      const chan = n.dataset.tip == null && n.dataset.chcard, card = !chan && n.dataset.em != null && n.dataset.tip == null; // a channel: what it's streaming. An emote in chat: a bigger picture, where it's from, who made it and who added it
+      tip.classList.toggle('emc', card); tip.classList.toggle('chc', !!chan); if (chan) tip.innerHTML = chanCard(chan); else if (card) tip.innerHTML = emoteCard(n); else tip.textContent = n.dataset.tip; tip.classList.add('on');
       const r = n.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
       tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + 'px';
       if (n.dataset.tipSide === 'left') { tip.style.left = Math.max(6, r.left - w - 8) + 'px'; tip.style.top = Math.max(6, Math.min(innerHeight - h - 6, r.top + r.height / 2 - h / 2)) + 'px'; return; }
       tip.style.top = (r.bottom + h + 12 > innerHeight ? r.top - h - 8 : r.bottom + 8) + 'px';
-    }, 280);
+  };
+  // Something a card was waiting for has arrived: draw it again if it is still showing
+  window.tipRefresh = () => { if (on && on.isConnected && tip && tip.classList.contains('on')) draw(on); };
+  document.addEventListener('mouseover', (e) => {
+    const n = e.target.closest && e.target.closest('[data-tip],img.emote[data-em],[data-chcard]'); if (!n) { if (!(e.target.closest && e.target.closest('#tabs'))) clicked = ''; return hide(); } // (redrawing the tabs puts the pointer on the bar for a moment)
+    const ch = n.dataset.tip == null ? n.dataset.chcard : '';
+    if (!ch) clicked = ''; else if (clicked === ch) return; else clicked = ''; // you just clicked this channel: no card over the chat you opened
+    if (ch && on && on.dataset.chcard === ch) { on = n; return; } // the tab was redrawn under the pointer: the card stays
+    clearTimeout(t); t = setTimeout(() => { if (!n.isConnected) return; on = n; draw(n); if (ch) chanFresh(ch); }, 280);
   });
-  document.addEventListener('pointerdown', hide, true); document.addEventListener('scroll', hide, true);
+  document.addEventListener('pointerdown', (e) => { const n = e.target.closest && e.target.closest('[data-chcard]'); clicked = n ? n.dataset.chcard : ''; hide(); }, true); document.addEventListener('scroll', hide, true);
   // Icon-only buttons get their tooltip as an accessible name, so a screen reader says "Add channel" instead of just "button".
   // Keyboard users see the same tooltip when the button gets focus.
   const name = (n) => { if (n.nodeType !== 1) return; const list = n.matches && n.matches('[data-tip]') ? [n] : []; if (n.querySelectorAll) list.push(...n.querySelectorAll('button[data-tip],[role=button][data-tip],a[data-tip],.ibtn[data-tip]')); list.forEach((b) => { if (!b.hasAttribute('aria-label') && !(b.textContent || '').trim()) b.setAttribute('aria-label', String(b.dataset.tip).split('\n')[0].slice(0, 120)); }); };
   name(document.body); new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach(name))).observe(document.body, { childList: true, subtree: true });
-  document.addEventListener('focusin', (e) => { const n = e.target; if (n && n.matches && n.matches(':focus-visible') && n.dataset && n.dataset.tip) n.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
+  document.addEventListener('focusin', (e) => { const n = e.target; if (n && n.matches && n.matches(':focus-visible') && n.dataset && (n.dataset.tip || n.dataset.chcard)) n.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
   document.addEventListener('focusout', hide);
 })();
 
@@ -151,6 +157,18 @@ function toast(msg, o = {}) {
 const err = (m) => toast(m, { type: 'err' });
 
 /* ---------- Popovers (modeless: they never swallow a click) and modals ---------- */
+// Screen readers read a switch or list by its name. Most rows show that name as plain text beside the control, so a control without one takes it from its row.
+function nameFields(root) {
+  root.querySelectorAll('input:not([type=hidden]):not([aria-label]):not([aria-labelledby]),select:not([aria-label]):not([aria-labelledby]),textarea:not([aria-label]):not([aria-labelledby])').forEach((f) => {
+    if ([...(f.labels || [])].some((l) => l.textContent.trim())) return;
+    const row = f.closest('.srow, .row, .sndrow, label:not(.sw)') || f.parentElement; if (!row) return;
+    const c = row.cloneNode(true); c.querySelectorAll('input,select,textarea,button,svg,.sd,.faint').forEach((x) => x.remove());
+    const t = c.textContent.replace(/\s+/g, ' ').trim() || f.placeholder || (row.previousElementSibling && row.previousElementSibling.textContent.trim()) || (f.closest('.pop,.modal,.toolwin') && (f.closest('.pop,.modal,.toolwin').querySelector('h3') || {}).textContent) || '';
+    if (t) f.setAttribute('aria-label', t.slice(0, 80));
+  });
+}
+const nameWatch = new MutationObserver((ms) => new Set(ms.map((m) => m.target)).forEach((t) => t.isConnected && nameFields(t)));
+['modals', 'pops'].forEach((id) => { const n = document.getElementById(id); if (n) nameWatch.observe(n, { childList: true, subtree: true }); });
 function closePop() { const p = S.pop; if (p) { p.node.remove(); S.pop = null; if (p.onClose) p.onClose(); } }
 function closeModal() { $('#modals').innerHTML = ''; }
 function closeLayer() { closePop(); closeModal(); }

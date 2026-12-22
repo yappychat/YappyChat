@@ -144,7 +144,7 @@ const loadNames = () => { if (names) return names; try { names = JSON.parse(fs.r
 function flushNames() {
   clearTimeout(namesT); namesT = 0; if (!names) return;
   try {
-    // Kept only as long as chat logs (a year when logs are kept for always): names not seen in chat since then are forgotten
+    // Kept only as long as chat logs (a year at most): names not seen in chat since then are forgotten
     const keepDays = +load().logKeepDays || 365, oldest = Date.now() / 864e5 - keepDays; for (const id of Object.keys(names.cur)) if (names.cur[id][1] < oldest) { delete names.cur[id]; delete names.past[id]; }
     const ids = Object.keys(names.cur); if (ids.length > 120000) { ids.sort((a, b) => names.cur[a][1] - names.cur[b][1]).slice(0, ids.length - 100000).forEach((id) => { delete names.cur[id]; delete names.past[id]; }); }
     const f = namesFile(), tmp = f + '.tmp'; fs.mkdirSync(app.getPath('userData'), { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(names)); fs.renameSync(tmp, f);
@@ -343,21 +343,23 @@ ipcMain.handle('diag:open', () => { fs.mkdirSync(logsDir(), { recursive: true })
 // Chat logs: %APPDATA%\YappyChat\logs\<channel>\YYYY-MM-DD.log
 // How much room they take, and (if you chose a limit in Settings > Chat) removing days older than that. Only YYYY-MM-DD.log files in channel folders are ever touched.
 async function logFiles() { const out = []; try { for (const ch of await fs.promises.readdir(logsDir(), { withFileTypes: true })) { if (!ch.isDirectory() || !/^\w+$/.test(ch.name)) continue; const d = path.join(logsDir(), ch.name); for (const f of await fs.promises.readdir(d)) if (/^\d{4}-\d{2}-\d{2}\.log$/.test(f)) out.push({ p: path.join(d, f), day: f.slice(0, 10) }); } } catch (e) {} return out; }
-ipcMain.handle('logs:size', async () => { let bytes = 0, files = 0; for (const f of await logFiles()) { try { bytes += (await fs.promises.stat(f.p)).size; files++; } catch (e) {} } return { bytes, files }; });
-async function pruneLogs() { const keep = +load().logKeepDays || 0; if (!keep) return 0; const cut = new Date(Date.now() - keep * 864e5).toISOString().slice(0, 10); let n = 0; for (const f of await logFiles()) if (f.day < cut) { try { await fs.promises.unlink(f.p); n++; } catch (e) {} } return n; }
+ipcMain.handle('logs:size', async () => { let bytes = 0, files = 0, oldest = ''; for (const f of await logFiles()) { try { bytes += (await fs.promises.stat(f.p)).size; files++; if (!oldest || f.day < oldest) oldest = f.day; } catch (e) {} } return { bytes, files, oldest }; });
+// Log files are named by the local date, matching the local times inside them (UTC names put a morning's chat in yesterday's file east of Greenwich)
+const localDay = (ms = Date.now()) => { const d = new Date(ms), z = (x) => String(x).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+async function pruneLogs() { const keep = +load().logKeepDays || 0; if (!keep || +load().logCapAt > Date.now()) return 0; /* not chosen yet, or inside the two weeks' notice before old logs go */ const cut = localDay(Date.now() - keep * 864e5); let n = 0; for (const f of await logFiles()) if (f.day < cut) { try { await fs.promises.unlink(f.p); n++; } catch (e) {} } return n; }
 ipcMain.handle('logs:prune', () => pruneLogs());
 app.whenReady().then(() => { setTimeout(() => pruneLogs().catch(() => {}), 90000); setInterval(() => pruneLogs().catch(() => {}), 12 * 3600 * 1000); });
 ipcMain.on('log', (e, { channel, line }) => {
   if (!/^\w+$/.test(channel)) return;
   const d = path.join(logsDir(), channel);
   fs.mkdirSync(d, { recursive: true });
-  fs.appendFile(path.join(d, new Date().toISOString().slice(0, 10) + '.log'), emojiText(String(line)) + '\n', () => {});
+  fs.appendFile(path.join(d, localDay() + '.log'), emojiText(String(line)) + '\n', () => {});
 });
 const madeDirs = new Set();
 ipcMain.on('log:batch', (e, batch) => {
-  if (!Array.isArray(batch)) return; const day = new Date().toISOString().slice(0, 10);
+  if (!Array.isArray(batch)) return; const day = localDay();
   for (const b of batch.slice(0, 60)) {
-    if (!b || !/^\w+$/.test(b.channel) || !Array.isArray(b.lines) || !b.lines.length) continue;
+    if (!b || !/^\w+$/.test(b.channel) || !Array.isArray(b.lines) || !b.lines.length || OPT.channelBlocked(b.channel)) continue;
     const d = path.join(logsDir(), b.channel); if (!madeDirs.has(d)) { fs.mkdirSync(d, { recursive: true }); madeDirs.add(d); }
     fs.appendFile(path.join(d, day + '.log'), b.lines.slice(0, 2000).map((x) => emojiText(String(x).slice(0, 1200))).join('\n') + '\n', () => {});
   }
@@ -367,12 +369,16 @@ ipcMain.on('log:batch', (e, batch) => {
 // One person's lines in a channel's saved logs, newest first (up to 400). One pattern search over each day's file instead of splitting it into lines,
 // days that are finished are remembered (they never change), and the search stops after a couple of seconds so a card never waits long.
 const logUserCache = new Map();
+const OPT = require('./optout')({ logsDir, doneFile: () => path.join(app.getPath('userData'), 'optout.json'), localDay, diag, onChange: () => logUserCache.clear(),
+  namesOf: (ids, code) => { const n = loadNames(), out = []; Object.keys(n.cur).forEach((id) => { if (ids.has(code('id', id))) out.push(n.cur[id][0], ...(n.past[id] || []).map((x) => x[0])); }); return out; },
+  forgetNames: (ids, code) => { const n = loadNames(); Object.keys(n.cur).forEach((id) => { if (ids.has(code('id', id))) { delete n.cur[id]; delete n.past[id]; } }); if (!namesT) namesT = setTimeout(flushNames, 1000); } });
+ipcMain.handle('optout:set', async (e, list) => { await OPT.set(list); return true; });
 const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 ipcMain.handle('logs:user', async (e, channel, names) => {
-  channel = String(channel || '').toLowerCase(); if (!/^\w+$/.test(channel)) return [];
+  channel = String(channel || '').toLowerCase(); if (!/^\w+$/.test(channel) || OPT.channelBlocked(channel)) return [];
   const want = [...new Set((Array.isArray(names) ? names : []).slice(0, 4).map((x) => String(x || '').toLowerCase()).filter((x) => x.length > 1))]; if (!want.length) return [];
   const re = new RegExp('^\\[(\\d\\d:\\d\\d:\\d\\d)\\] (?:' + want.map(reEsc).join('|') + '): (.*)$', 'gim'), key = want.join('|');
-  const dir = path.join(logsDir(), channel), out = [], t0 = Date.now(), today = new Date().toISOString().slice(0, 10); let files = [];
+  const dir = path.join(logsDir(), channel), out = [], t0 = Date.now(), today = localDay(); let files = [];
   try { files = (await fs.promises.readdir(dir)).filter((f) => /^\d{4}-\d\d-\d\d\.log$/.test(f)).sort().reverse().slice(0, 90); } catch (x) { return []; }
   for (const f of files) {
     const ck = channel + '/' + f + '|' + key; let day = logUserCache.get(ck);
@@ -390,7 +396,7 @@ ipcMain.handle('logs:search', async (e, q) => {
   q = String(q || '').toLowerCase(); if (q.length < 2) return [];
   const out = []; let chans = []; try { chans = await fs.promises.readdir(logsDir()); } catch (x) { return []; }
   for (const ch of chans) {
-    if (!/^\w+$/.test(ch)) continue; const dir = path.join(logsDir(), ch); let files = [];
+    if (!/^\w+$/.test(ch) || OPT.channelBlocked(ch)) continue; const dir = path.join(logsDir(), ch); let files = [];
     try { files = (await fs.promises.readdir(dir)).filter((f) => /^\d{4}-\d\d-\d\d\.log$/.test(f)).sort().reverse().slice(0, 30); } catch (x) { continue; }
     for (const f of files) {
       try { const st = await fs.promises.stat(path.join(dir, f)); if (st.size > 30 * 1024 * 1024) continue;

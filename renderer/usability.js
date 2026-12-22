@@ -34,7 +34,7 @@ function mentionPillCheck(c) { if (c && c.mpill && c.stick) { c.mpill.remove(); 
 function textSize(step) {
   const v = step === 0 ? 14 : Math.max(10, Math.min(26, (+S.settings.fontSize || 14) + step));
   saveSettings({ fontSize: v }); applyTheme(); toast(`Text size ${v}px${v === 14 ? ' (default)' : ''}`, { ms: 1200 });
-  S.chats.forEach((c) => { if (c.stick) c.list.scrollTop = c.list.scrollHeight; });
+  S.chats.forEach((c) => { if (c.stick) toEnd(c.list); });
 }
 
 /* ---------- Quick look: rest the pointer on a name for half a second ---------- */
@@ -99,7 +99,7 @@ function hlSuggestions() {
 function addHl(w) { const hl = [...(S.settings.hl || []).filter((h) => h.w), { w, color: '#5b8cff', re: false, snd: true }]; saveSettings({ hl }); compileHl(); }
 function askHlSuggest(then) {
   const l = hlSuggestions(); if (!l.length) return then && then();
-  const n = el('div', 'stack hlsug', `<h3>${ico('star', 18)} Get told when chat says…</h3><div class="sd">Your name is highlighted already. Tick any of these to highlight them too. You can change them in Settings &gt; Highlights.</div><div class="hlsug-l">${l.map(([w, d], i) => `<label class="row chk"><input type="checkbox" data-w="${esc(w)}" ${i < 3 ? 'checked' : ''}><span><b>${esc(w)}</b> <span class="faint">${esc(d)}</span></span></label>`).join('')}</div><div class="btnrow"><button class="btn" id="hs-skip">Skip</button><button class="btn primary" id="hs-ok">Highlight these</button></div>`);
+  const n = el('div', 'stack hlsug', `<h3>${ico('star', 18)} Get told when chat says…</h3><div class="sd">Your name is highlighted already. Tick any of these to highlight them too. You can change them in Settings &gt; Notifications &gt; Highlights.</div><div class="hlsug-l">${l.map(([w, d], i) => `<label class="row chk"><input type="checkbox" data-w="${esc(w)}" ${i < 3 ? 'checked' : ''}><span><b>${esc(w)}</b> <span class="faint">${esc(d)}</span></span></label>`).join('')}</div><div class="btnrow"><button class="btn" id="hs-skip">Skip</button><button class="btn primary" id="hs-ok">Highlight these</button></div>`);
   modal(n);
   $('#hs-skip', n).onclick = () => { closeModal(); then && setTimeout(then, 250); };
   $('#hs-ok', n).onclick = () => { n.querySelectorAll('input:checked').forEach((i) => addHl(i.dataset.w)); closeModal(); then && setTimeout(then, 250); };

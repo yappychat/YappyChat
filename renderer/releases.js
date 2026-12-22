@@ -4,6 +4,15 @@
 // headed "Fixes in" instead of "What's new in"), items: [[title, text], ...] } with up to 10 items (a fixes release can list more).
 (function (root) {
 const RELEASES = [
+  { v: "1.0.2", date: "2026-12-22", items: [
+    ["See what a channel is streaming", "Rest on a tab to see the stream's title, game, viewers and time live without opening it. It checks with Twitch each time, so a new title shows even while they're offline."],
+    ["Steadier chat at every window size", "Chat no longer flickers or jumps when you resize the window, and text stays sharp at 125% and 150% Windows scaling."],
+    ["Choose which red dots you see", "Settings > Notifications has a switch for each one: the Live button, every tab on the activity rail, and channel tabs. Everything is still listed in its own tab."],
+    ["Better for chats you only watch", "Mod tools and counts step aside in chats you don't moderate, and you can make a clip from the chat header while the channel is live."],
+    ["See who added a 7TV emote", "Rest on a 7TV emote in chat to see who added it to the channel and when, as well as who made it."],
+    ["Privacy", "Anyone can opt out of having their chat saved at yappy.chat/opt-out, chat logs are kept for a year at most, usage statistics are no longer linked to your Twitch account, and shared mod notes have been removed."],
+    ["Also in this version", "Deleted messages stay visible in grey italics in every chat, the Live button lists everyone you follow who is live now, and highlighted messages have the right label."]
+  ] },
   { v: "1.0.1", date: "2026-11-25", items: [
     ["Shared mod notes", "Pick Mod team when you write a note on a user card, and every moderator of that channel sees it. Notes stay private unless you choose to share them."],
     ["Smooth in huge chats", "A burst of thousands of messages, like a big raid, no longer freezes the window. Chat catches up in the background while you keep moderating."],

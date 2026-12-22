@@ -1,7 +1,7 @@
 {
   "name": "yappychat",
   "productName": "YappyChat",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "YappyChat - moderation-first Twitch chat client",
   "main": "main.js",
   "scripts": {
@@ -56,10 +56,12 @@
       "emojitext.js",
       "playerpage.js",
       "updatehold.js",
+      "optout.js",
       "preload.js",
       "renderer/**",
       "build/icon.png",
       "build/icon.ico",
+      "!renderer/previews.*",
       "!**/*.map",
       "!**/test/**",
       "!**/*.md"
